@@ -26,14 +26,15 @@ jobs:
 
       - name: Verify a live Claude response using GitHub OIDC
         env:
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
           CLAUDE_CODE_MAX_RETRIES: '0'
         run: |
           set -euo pipefail
           : "${ANTHROPIC_FEDERATION_RULE_ID:?}" "${ANTHROPIC_ORGANIZATION_ID:?}"
-          export ANTHROPIC_IDENTITY_TOKEN_FILE="$(mktemp)"
+          ANTHROPIC_IDENTITY_TOKEN_FILE="$(mktemp)"
+          export ANTHROPIC_IDENTITY_TOKEN_FILE
           trap 'rm -f "$ANTHROPIC_IDENTITY_TOKEN_FILE"' EXIT
           curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
