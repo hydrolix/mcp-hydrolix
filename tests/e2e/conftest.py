@@ -420,6 +420,11 @@ def cluster_state(
         # Snapshot Deployment generation BEFORE the CR patch so wait_for_rollout
         # doesn't satisfy readiness against pre-patch pods.
         pre_patch_gen = read_deployment_generation(clients, ctx, _e2e_env_guard.deployment_name)
+        # Reusing the deployed image may leave the Deployment generation unchanged.
+        if read_deployment_image(clients, ctx.namespace, cfg.deployment_name, CONTAINER_KEY) == (
+            f"{image}:{tag}"
+        ):
+            pre_patch_gen = None
 
         state = ClusterState(
             ctx=ctx,

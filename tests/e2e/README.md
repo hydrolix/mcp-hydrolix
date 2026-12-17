@@ -77,21 +77,11 @@ This will:
 
 ## Opt-in synthetic fixture queries
 
-`test_fixture_queries.py` creates one fresh `mcp_fixture_<uuid>` project, ingests
-15 invented parcel inspections, and checks three queries through remote MCP:
-hourly payload rates, mean delays with nulls/ties, and lane fault percentages.
-It deletes only its own project after checking its name and ownership marker.
-Writes are never retried; query visibility retries have a 180-second deadline.
-Uncertain cleanup retains a credential-free recovery record under
-`~/.cache/mcp-hydrolix-e2e/fixtures/`; inspect that record before manual recovery.
-
-Use an authorized test cluster and an account allowed to create/delete projects,
-tables and transforms, ingest, and query. In the E2E env file, explicitly set
-`MCP_HYDROLIX_E2E_NAMESPACE`, `MCP_HYDROLIX_E2E_CLUSTER_NAME`,
-`MCP_HYDROLIX_E2E_FIXTURE_ACK` (the same test cluster name), and
-`MCP_HYDROLIX_E2E_FIXTURE_ORG` (the intended organization UUID).
-Set `MCP_HYDROLIX_E2E_FIXTURE_CUSTOMER` only if that organization requires an
-explicit customer UUID. Operator overrides are rejected before deployment.
+This test uses the normal E2E target, deployment, locking, authentication and
+restore fixtures. Set `MCP_HYDROLIX_E2E_FIXTURE_ORG` in the E2E env file to the
+test organization UUID, plus `MCP_HYDROLIX_E2E_FIXTURE_CUSTOMER` if required.
+Use an account allowed to create/delete projects, tables and transforms,
+ingest, and query.
 
 ```bash
 MCP_HYDROLIX_E2E_ENV_FILE=/path/to/.env.e2e \
@@ -99,11 +89,11 @@ MCP_HYDROLIX_E2E_FIXTURE_SMOKE=1 \
   uv run pytest -q -m end_to_end tests/e2e/test_fixture_queries.py
 ```
 
-This reuses the existing image deployment, advisory lock, authentication and
-restore fixtures. To reuse a deployed image, set `MCP_HYDROLIX_E2E_SKIP_BUILD=1`
-and pin its verified `MCP_HYDROLIX_E2E_IMAGE` and `MCP_HYDROLIX_E2E_IMAGE_TAG` in
-the env file. Without the explicit shell opt-in, this test skips even in a
-normal E2E run. Offline checks run with
+It creates a fresh UUID project with 15 synthetic parcel inspections, waits up
+to 180 seconds for ingestion visibility, then checks all three reference queries
+once. Cleanup verifies ownership before deleting the created project and waits
+up to 30 seconds for deletion. Writes are not retried; ambiguous creation or
+failed cleanup emits a private recovery diagnostic. Offline checks:
 `uv run pytest -q tests/test_e2e_fixture.py`.
 
 ## Alternative: image already published via publish-feature.yml
