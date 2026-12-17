@@ -33,10 +33,13 @@ jobs:
     needs: offline
     if: >-
       github.repository == 'hydrolix/mcp-hydrolix' &&
-      github.ref == 'refs/heads/main' &&
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/emanb29/claude-federation-smoke') &&
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    environment: claude
+    environment:
+      name: claude
+      deployment: false
     timeout-minutes: 5
     permissions:
       contents: read

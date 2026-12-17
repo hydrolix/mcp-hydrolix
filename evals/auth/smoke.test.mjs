@@ -10,17 +10,17 @@ const config = {
 };
 const env = {
   ...config, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch',
-  GITHUB_REPOSITORY: expected.repository, GITHUB_REF: expected.ref,
+  GITHUB_REPOSITORY: expected.repository, GITHUB_REF: 'refs/heads/main',
   GITHUB_REPOSITORY_OWNER_ID: '10001', GITHUB_REPOSITORY_ID: '20002',
-  GITHUB_WORKFLOW_REF: expected.workflow, RUNNER_ENVIRONMENT: 'github-hosted',
+  GITHUB_WORKFLOW_REF: `${expected.workflow}@refs/heads/main`, RUNNER_ENVIRONMENT: 'github-hosted',
   ACTIONS_ID_TOKEN_REQUEST_URL: 'https://example.actions.githubusercontent.com/idtoken?api-version=2.0',
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'synthetic-runner-token',
 };
 const claims = {
   iss: 'https://token.actions.githubusercontent.com',
   sub: `repo:${expected.repository.replace('/', '@10001/')}@20002:environment:claude`,
-  aud: expected.audience, repository: expected.repository, ref: expected.ref,
-  workflow_ref: expected.workflow, environment: 'claude', event_name: 'workflow_dispatch',
+  aud: expected.audience, repository: expected.repository, ref: env.GITHUB_REF,
+  workflow_ref: env.GITHUB_WORKFLOW_REF, environment: 'claude', event_name: 'workflow_dispatch',
 };
 const jwt = (overrides = {}) => `synthetic.${Buffer.from(JSON.stringify({ ...claims, ...overrides })).toString('base64url')}.synthetic`;
 const exchange = { access_token: 'sk-ant-oat01-SYNTHETIC-NOT-A-CREDENTIAL', token_type: 'Bearer', expires_in: 600 };
@@ -50,6 +50,55 @@ describe('credential-free local checks', () => {
     Object.defineProperty(conflicting, 'CLAUDE_CODE_OAUTH_TOKEN', { get() { throw new Error('Credential was read'); } });
     expect(() => checkConfig(conflicting)).toThrow('conflicting_configuration:CLAUDE_CODE_OAUTH_TOKEN');
     expect(() => checkConfig({ ...config, ANTHROPIC_API_KEY: '' })).toThrow('conflicting_configuration:ANTHROPIC_API_KEY');
+  });
+
+  test('validates each required identifier before accessing OIDC credentials', async () => {
+    for (const key of ['ANTHROPIC_FEDERATION_RULE_ID', 'ANTHROPIC_ORGANIZATION_ID']) {
+      const input = { ...env, [key]: '' };
+      Object.defineProperty(input, 'ACTIONS_ID_TOKEN_REQUEST_TOKEN', {
+        get() { throw new Error('Credential was read'); },
+      });
+      const { calls, fetcher } = mock();
+      await expect(runSmoke(input, fetcher)).rejects.toThrow(`missing_or_invalid_configuration:${key}`);
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  test('allows manual main and exact smoke branch with matching workflow and OIDC claims', async () => {
+    for (const ref of ['refs/heads/main', 'refs/heads/emanb29/claude-federation-smoke']) {
+      const workflow = `${expected.workflow}@${ref}`;
+      const { calls, fetcher } = mock([
+        response({ value: jwt({ ref, workflow_ref: workflow }) }), response(exchange), response({ data: [] }),
+      ]);
+      expect((await runSmoke({ ...env, GITHUB_REF: ref, GITHUB_WORKFLOW_REF: workflow }, fetcher)).models)
+        .toBe('authorized');
+      expect(calls).toHaveLength(3);
+    }
+  });
+
+  test('rejects untrusted branch contexts and cross-ref assertions', async () => {
+    const ref = 'refs/heads/emanb29/claude-federation-smoke';
+    const workflow = `${expected.workflow}@${ref}`;
+    const branchEnv = { ...env, GITHUB_REF: ref, GITHUB_WORKFLOW_REF: workflow };
+    for (const change of [
+      { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_EVENT_NAME: 'pull_request_target' },
+      { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REPOSITORY: 'fork/mcp-hydrolix' },
+      { GITHUB_REF: `${ref}-other`, GITHUB_WORKFLOW_REF: `${workflow}-other` },
+      { GITHUB_REF: 'refs/pull/169/merge' }, { GITHUB_WORKFLOW_REF: env.GITHUB_WORKFLOW_REF },
+      { GITHUB_REF: env.GITHUB_REF },
+    ]) {
+      const { calls, fetcher } = mock();
+      await expect(runSmoke({ ...branchEnv, ...change }, fetcher)).rejects.toThrow('untrusted_workflow_context');
+      expect(calls).toHaveLength(0);
+    }
+    for (const change of [
+      { ref: env.GITHUB_REF }, { workflow_ref: env.GITHUB_WORKFLOW_REF },
+      { ref: env.GITHUB_REF, workflow_ref: env.GITHUB_WORKFLOW_REF },
+    ]) {
+      const { calls, fetcher } = mock([response({ value: jwt({ ref, workflow_ref: workflow, ...change }) })]);
+      await expect(runSmoke(branchEnv, fetcher)).rejects.toThrow('unexpected_oidc_claims');
+      expect(calls).toHaveLength(1);
+    }
   });
 
   test('requires explicit mode, complete configuration and trusted job before networking', async () => {

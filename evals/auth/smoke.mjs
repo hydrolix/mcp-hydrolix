@@ -4,8 +4,8 @@ import { pathToFileURL } from 'node:url';
 
 export const expected = Object.freeze({
   repository: 'hydrolix/mcp-hydrolix',
-  ref: 'refs/heads/main',
-  workflow: 'hydrolix/mcp-hydrolix/.github/workflows/eval-auth-smoke.yml@refs/heads/main',
+  refs: Object.freeze(['refs/heads/main', 'refs/heads/emanb29/claude-federation-smoke']),
+  workflow: 'hydrolix/mcp-hydrolix/.github/workflows/eval-auth-smoke.yml',
   audience: 'https://api.anthropic.com',
 });
 
@@ -42,8 +42,9 @@ export function checkConfig(env) {
 
 function checkContext(env) {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
-    || env.GITHUB_REPOSITORY !== expected.repository || env.GITHUB_REF !== expected.ref
-    || env.GITHUB_WORKFLOW_REF !== expected.workflow || env.RUNNER_ENVIRONMENT !== 'github-hosted') {
+    || env.GITHUB_REPOSITORY !== expected.repository || !expected.refs.includes(env.GITHUB_REF)
+    || env.GITHUB_WORKFLOW_REF !== `${expected.workflow}@${env.GITHUB_REF}`
+    || env.RUNNER_ENVIRONMENT !== 'github-hosted') {
     fail('untrusted_workflow_context');
   }
   const ownerId = env.GITHUB_REPOSITORY_OWNER_ID;
@@ -65,7 +66,7 @@ function oidcUrl(env) {
   return url;
 }
 
-function checkIdentity(jwt, subject) {
+function checkIdentity(jwt, subject, env) {
   // Context check only; Anthropic verifies the signature and the trust rule.
   let claims;
   try {
@@ -74,9 +75,9 @@ function checkIdentity(jwt, subject) {
   } catch { fail('invalid_oidc_response'); }
   if (claims?.iss !== 'https://token.actions.githubusercontent.com'
     || claims.sub !== subject || claims.aud !== expected.audience
-    || claims.repository !== expected.repository || claims.ref !== expected.ref
+    || claims.repository !== expected.repository || claims.ref !== env.GITHUB_REF
     || claims.environment !== 'claude' || claims.event_name !== 'workflow_dispatch'
-    || claims.workflow_ref !== expected.workflow) fail('unexpected_oidc_claims');
+    || claims.workflow_ref !== env.GITHUB_WORKFLOW_REF) fail('unexpected_oidc_claims');
 }
 
 async function requestJson(fetcher, stage, url, options = {}) {
@@ -100,7 +101,7 @@ export async function runSmoke(env, fetcher = fetch) {
   const identity = await requestJson(fetcher, 'oidc', url, {
     headers: { Authorization: `Bearer ${env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
   });
-  checkIdentity(identity?.value, subject);
+  checkIdentity(identity?.value, subject, env);
   const exchange = await requestJson(fetcher, 'exchange', 'https://api.anthropic.com/v1/oauth/token', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
