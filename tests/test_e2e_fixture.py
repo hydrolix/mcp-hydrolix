@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,6 +14,7 @@ from tests.e2e._fixture import (
     assert_result,
     load_fixture,
     provision,
+    request,
     verify_references,
 )
 from tests.e2e.test_fixture_queries import test_synthetic_fixture_queries as run_live_test
@@ -27,14 +29,17 @@ def fixture():
 
 
 @pytest.mark.parametrize(
-    "failure", [None, "create", "ingest", "body", "ownership", "delete", "pending"]
+    "failure", [None, "create", "ingest", "body", "ownership", "delete", "pending", "both"]
 )
 def test_lifecycle(fixture, capsys, monkeypatch, failure):
     calls, created = [], {}
+    sleeps = []
+    monkeypatch.setattr("tests.e2e._fixture.time.sleep", sleeps.append)
     if failure == "pending":
         ticks = iter([0, 31])
         monkeypatch.setattr(
-            "tests.e2e._fixture.time", SimpleNamespace(monotonic=lambda: next(ticks))
+            "tests.e2e._fixture.time",
+            SimpleNamespace(monotonic=lambda: next(ticks), sleep=sleeps.append),
         )
 
     def handle(request):
@@ -46,13 +51,19 @@ def test_lifecycle(fixture, capsys, monkeypatch, failure):
                 created.update(json.loads(request.content), uuid=PROJECT)
                 return httpx.Response(201, json=created)
             if request.url.path.endswith("/tables/"):
+                days = json.loads(request.content)["settings"]["max_future_days"]
+                assert type(days) is int and days >= 0  # The live API rejects null.
+                latest = max(datetime.fromisoformat(row["synth_stamp"]) for row in fixture["rows"])
+                assert datetime.now(UTC) + timedelta(days=days) >= latest.replace(tzinfo=UTC)
                 return httpx.Response(201, json={"uuid": TABLE})
             if request.url.path == "/ingest/event" and failure == "ingest":
                 return httpx.Response(500)
+            if request.url.path == "/ingest/event":
+                assert sleeps == [60]  # Wait for configuration before the single write.
             return httpx.Response(200, json={})
         assert request.url.path.endswith(f"/projects/{PROJECT}/")
         if request.method == "DELETE":
-            if failure == "delete":
+            if failure in ("delete", "both"):
                 return httpx.Response(503)
             if failure == "pending":
                 return httpx.Response(202)
@@ -71,12 +82,15 @@ def test_lifecycle(fixture, capsys, monkeypatch, failure):
         def run():
             with provision(api, ORG, None, fixture) as name:
                 assert name.startswith("mcp_fixture_")
-                if failure == "body":
+                if failure in ("body", "both"):
                     raise FixtureError("reference mismatch")
 
         if failure:
-            with pytest.raises(FixtureError):
+            with pytest.raises(FixtureError) as exc:
                 run()
+            if failure == "both":
+                assert "HTTP 503" in str(exc.value)
+                assert exc.value.__notes__ == ["Original fixture failure: reference mismatch"]
         else:
             run()
     methods = [method for method, _ in calls]
@@ -87,9 +101,25 @@ def test_lifecycle(fixture, capsys, monkeypatch, failure):
         assert methods == ["POST"]  # Never guess the UUID after an ambiguous create.
     diagnostic = capsys.readouterr().err
     assert ("Fixture recovery:" in diagnostic) == (
-        failure in ("create", "ownership", "delete", "pending")
+        failure in ("create", "ownership", "delete", "pending", "both")
     )
     assert "private transport details" not in diagnostic
+
+
+@pytest.mark.parametrize("transport_error", [False, True])
+def test_request_failure_category_without_private_details(transport_error):
+    def handle(req):
+        if transport_error:
+            raise httpx.ReadTimeout("private transport details")
+        return httpx.Response(200, text="private non-JSON response")
+
+    with httpx.Client(
+        base_url="https://fixture.invalid", transport=httpx.MockTransport(handle)
+    ) as api:
+        with pytest.raises(FixtureError) as exc:
+            request(api, "GET", "/resource")
+    assert ("ReadTimeout" if transport_error else "JSONDecodeError") in str(exc.value)
+    assert "private" not in str(exc.value)
 
 
 def test_reference_results_match_synthetic_rows(fixture):

@@ -89,9 +89,10 @@ MCP_HYDROLIX_E2E_FIXTURE_SMOKE=1 \
   uv run pytest -q -m end_to_end tests/e2e/test_fixture_queries.py
 ```
 
-It creates a fresh UUID project with 15 synthetic parcel inspections, waits up
-to 180 seconds for ingestion visibility, then checks all three reference queries
-once. Cleanup verifies ownership before deleting the created project and waits
+It creates a fresh UUID project, allows 60 seconds for ingest configuration to
+propagate, ingests 15 synthetic parcel inspections, then waits up to 180 seconds
+for visibility before checking all three reference queries once.
+Cleanup verifies ownership before deleting the created project and waits
 up to 30 seconds for deletion. Writes are not retried; ambiguous creation or
 failed cleanup emits a private recovery diagnostic. Offline checks:
 `uv run pytest -q tests/test_e2e_fixture.py`.

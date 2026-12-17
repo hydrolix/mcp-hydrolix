@@ -77,12 +77,16 @@ def request(api, method, path, *, missing_ok=False, **kwargs):
         raise FixtureError(
             f"Hydrolix {method} returned HTTP {exc.response.status_code} at {path}"
         ) from None
-    except (httpx.HTTPError, ValueError):
-        raise FixtureError(f"Hydrolix {method} failed at {path}") from None
+    except (httpx.HTTPError, ValueError) as exc:
+        raise FixtureError(f"Hydrolix {method} {type(exc).__name__} at {path}") from None
 
 
 @contextmanager
 def provision(api, org, customer, fixture):
+    latest = max(datetime.fromisoformat(row["synth_stamp"]) for row in fixture["rows"])
+    future_days = max(
+        0, math.ceil((latest.replace(tzinfo=UTC) - datetime.now(UTC)).total_seconds() / 86400)
+    )
     path = f"/config/v1/orgs/{resource_id(org)}/projects/"
     project = "mcp_fixture_" + uuid.uuid4().hex
     body = {"name": project, "description": f"Synthetic MCP fixture {project}"}
@@ -100,7 +104,7 @@ def provision(api, org, customer, fixture):
             json={
                 "name": fixture["table"],
                 "settings": {
-                    "max_future_days": None,  # Synthetic timestamps are in 2031.
+                    "max_future_days": future_days,  # The API rejects null; zero rejects future rows.
                     "merge": {"enabled": False},
                     "stream": {
                         "hot_data_max_open_seconds": 5,
@@ -117,6 +121,9 @@ def provision(api, org, customer, fixture):
             f"{table_path}{resource_id(table['uuid'])}/transforms/",
             json=transform_for(fixture),
         )
+        # Allow the documented minute for ingest configuration propagation.
+        # Never retry an ingest write: an uncertain response could duplicate rows.
+        time.sleep(60)
         request(
             api,
             "POST",
@@ -129,6 +136,7 @@ def provision(api, org, customer, fixture):
         )
         yield project
     finally:
+        original_failure = sys.exception()
         # A lost create response does not authorize searching for or deleting
         # another resource. Keep this diagnostic private for manual recovery.
         recovery = (
@@ -150,8 +158,15 @@ def provision(api, org, customer, fixture):
                         if time.monotonic() >= deadline:
                             raise FixtureError("Project deletion did not complete")
                         time.sleep(1)
-            except Exception:
+            except Exception as cleanup_failure:
                 print(recovery, file=sys.stderr)
+                if original_failure is not None:
+                    detail = (
+                        str(original_failure)
+                        if isinstance(original_failure, FixtureError)
+                        else type(original_failure).__name__
+                    )
+                    cleanup_failure.add_note(f"Original fixture failure: {detail}")
                 raise
 
 
