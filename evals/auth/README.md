@@ -5,15 +5,16 @@ OIDC assertion and requests `GET /v1/models?limit=1`. It makes no inference call
 and logs only fixed status messages and HTTP status codes.
 
 Live authentication permits manual dispatch only on `main` or the same-repository
-branch `emanb29/claude-federation-smoke`, using the `claude` environment without
-creating a deployment. Set Actions variables `ANTHROPIC_FEDERATION_RULE_ID` and
+branch `emanb29/claude-federation-smoke`, using the `claude` environment. GitHub
+may create a deployment record for this job. Set Actions variables `ANTHROPIC_FEDERATION_RULE_ID` and
 `ANTHROPIC_ORGANIZATION_ID`; optionally set `ANTHROPIC_SERVICE_ACCOUNT_ID` and
 `ANTHROPIC_WORKSPACE_ID` (required for rules covering multiple workspaces).
 The [federation rule](https://platform.claude.com/docs/en/manage-claude/wif-providers/github-actions)
-must match audience `https://api.anthropic.com`, this repository's immutable
-OIDC subject in environment `claude`, and claims for the dispatched ref,
-`workflow_dispatch`, and this workflow at the same ref. The script derives
-repository and owner IDs from the job and validates identifiers before requesting OIDC.
+uses audience `https://api.anthropic.com` and this repository's exact immutable
+OIDC subject in environment `claude`. The ref, event, and workflow checks are
+local workflow/script restrictions, not federation-rule claim restrictions.
+The script derives repository and owner IDs from the job and validates identifiers
+before requesting OIDC.
 
 Dispatch the smoke branch (or use `--ref main`):
 

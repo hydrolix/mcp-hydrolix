@@ -37,9 +37,7 @@ jobs:
        github.ref == 'refs/heads/emanb29/claude-federation-smoke') &&
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    environment:
-      name: claude
-      deployment: false
+    environment: claude
     timeout-minutes: 5
     permissions:
       contents: read
