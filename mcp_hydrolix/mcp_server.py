@@ -42,7 +42,7 @@ from mcp_hydrolix.middlewares.request_attribution import (
     RequestAttributionMiddleware,
     current_attribution,
 )
-from mcp_hydrolix.sa_attribution import ServiceAccountAttributionMiddleware
+from mcp_hydrolix.request_logging import RequestLoggingMiddleware
 from mcp_hydrolix.statement import find_unquoted_view, normalize_statement
 from mcp_hydrolix import mcp_env
 from mcp_hydrolix.mcp_env import (
@@ -501,9 +501,9 @@ if HYDROLIX_CONFIG.metrics_enabled:
     mcp.add_middleware(MetricsMiddleware())
 
 
-# Per-request SA attribution logging (HDX-11151). Unconditional; see
-# mcp_hydrolix.sa_attribution for the temporary-stopgap rationale.
-mcp.add_middleware(ServiceAccountAttributionMiddleware())
+# HTTP request logging and stdio SA attribution (HDX-11151). Unconditional; see
+# mcp_hydrolix.request_logging for the SA attribution temporary-stopgap rationale.
+mcp.add_middleware(RequestLoggingMiddleware())
 
 # Resolves the request half of hdx_query_admin_comment once per MCP request; the
 # queries a request issues read it from the context (HDX-12008).
