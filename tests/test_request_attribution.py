@@ -135,3 +135,19 @@ class TestResolvedOncePerRequest:
         with pytest.raises(RuntimeError):
             await RequestAttributionMiddleware().on_request(_context(ctx=None), call_next)
         assert current_attribution() == RequestAttribution()
+
+
+class TestRequestContextMeta:
+    def test_request_context_meta_is_read_when_the_message_lost_it(self):
+        ctx = _ctx(transport="streamable-http")
+        ctx.request_context = SimpleNamespace(
+            meta=SimpleNamespace(model_extra={"io.hydrolix/agent": "rc/1", "model": "rc-model"})
+        )
+        got = attribution_for(_context(meta=None, ctx=ctx))
+        assert (got.agent, got.model) == ("rc/1", "rc-model")
+
+    def test_no_request_context_falls_back_to_message_meta(self):
+        ctx = _ctx(transport="streamable-http")
+        ctx.request_context = None
+        got = attribution_for(_context(meta={"agent": "msg/1"}, ctx=ctx))
+        assert got.agent == "msg/1"
