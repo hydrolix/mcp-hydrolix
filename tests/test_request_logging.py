@@ -81,30 +81,30 @@ async def _ok(_ctx) -> str:
     return "downstream-result"
 
 
-class TestServiceAccountAttributionMiddleware:
+class TestRequestLoggingMiddleware:
     """HTTP request logging and stdio service-account attribution."""
 
     @pytest.mark.parametrize("user_agent", [None, "", '  Client/1.2 (test; x64) "q" \\path\r\n  '])
     @pytest.mark.parametrize("has_service_account", [False, True])
     def test_logs_http_request(self, monkeypatch, caplog, user_agent, has_service_account):
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
         from mcp_hydrolix.log import JsonFormatter
         from starlette.requests import Request
 
         monkeypatch.setattr(
-            sa_attribution,
+            request_logging,
             "get_request_credential",
             _sa_credential if has_service_account else lambda: None,
         )
-        monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        monkeypatch.setattr(request_logging, "get_config", _PassthroughConfig)
         headers = [] if user_agent is None else [(b"user-agent", user_agent.encode())]
         monkeypatch.setattr(
-            sa_attribution,
+            request_logging,
             "get_http_request",
             lambda: Request({"type": "http", "headers": headers}),
         )
 
-        mw = sa_attribution.ServiceAccountAttributionMiddleware()
+        mw = request_logging.RequestLoggingMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(mw.on_request(_ctx("tools/list"), _ok))
 
@@ -127,12 +127,12 @@ class TestServiceAccountAttributionMiddleware:
             assert payload["user_agent"] == user_agent
 
     def test_includes_tool_name_for_tool_calls(self, monkeypatch, caplog):
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
 
-        monkeypatch.setattr(sa_attribution, "get_request_credential", _sa_credential)
-        monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        monkeypatch.setattr(request_logging, "get_request_credential", _sa_credential)
+        monkeypatch.setattr(request_logging, "get_config", _PassthroughConfig)
 
-        mw = sa_attribution.ServiceAccountAttributionMiddleware()
+        mw = request_logging.RequestLoggingMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
             asyncio.run(mw.on_request(_ctx("tools/call", tool_name="run_select_query"), _ok))
 
@@ -146,12 +146,12 @@ class TestServiceAccountAttributionMiddleware:
     ):
         """Without HTTP, no per-request credential AND no env-configured default credential
         (``creds_with(None)`` raises ValueError) — middleware skips silently."""
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
 
-        monkeypatch.setattr(sa_attribution, "get_request_credential", lambda: None)
-        monkeypatch.setattr(sa_attribution, "get_config", lambda: _PassthroughConfig())
+        monkeypatch.setattr(request_logging, "get_request_credential", lambda: None)
+        monkeypatch.setattr(request_logging, "get_config", lambda: _PassthroughConfig())
 
-        mw = sa_attribution.ServiceAccountAttributionMiddleware()
+        mw = request_logging.RequestLoggingMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(mw.on_request(_ctx(method, tool_name="list_databases"), _ok))
 
@@ -165,14 +165,14 @@ class TestServiceAccountAttributionMiddleware:
         must fall back to the default credential via ``creds_with(None)`` so
         attribution still fires for stdio. This is the most common Claude
         Code setup."""
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
 
-        monkeypatch.setattr(sa_attribution, "get_request_credential", lambda: None)
+        monkeypatch.setattr(request_logging, "get_request_credential", lambda: None)
         monkeypatch.setattr(
-            sa_attribution, "get_config", lambda: _PassthroughConfig(env_default=_sa_credential())
+            request_logging, "get_config", lambda: _PassthroughConfig(env_default=_sa_credential())
         )
 
-        mw = sa_attribution.ServiceAccountAttributionMiddleware()
+        mw = request_logging.RequestLoggingMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(mw.on_request(_ctx("tools/call", tool_name="list_databases"), _ok))
 
@@ -189,15 +189,15 @@ class TestServiceAccountAttributionMiddleware:
         middleware must skip cleanly via the isinstance guard — no log line,
         no DEBUG "logging failed" line, and call_next must still be invoked
         so the tool handler proceeds normally."""
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
 
         env_credential = UsernamePassword(username="bob", password="hunter2")
-        monkeypatch.setattr(sa_attribution, "get_request_credential", lambda: None)
+        monkeypatch.setattr(request_logging, "get_request_credential", lambda: None)
         monkeypatch.setattr(
-            sa_attribution, "get_config", lambda: _PassthroughConfig(env_default=env_credential)
+            request_logging, "get_config", lambda: _PassthroughConfig(env_default=env_credential)
         )
 
-        mw = sa_attribution.ServiceAccountAttributionMiddleware()
+        mw = request_logging.RequestLoggingMiddleware()
         with caplog.at_level(logging.DEBUG, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(mw.on_request(_ctx("tools/call", tool_name="list_databases"), _ok))
 
@@ -215,13 +215,13 @@ class TestServiceAccountAttributionMiddleware:
         AccessToken subtype yielding UsernamePassword), the middleware must
         skip cleanly via the isinstance guard — no crash on the missing
         ``service_account_id`` attribute."""
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
 
         non_sa_credential = UsernamePassword(username="u", password="p")
-        monkeypatch.setattr(sa_attribution, "get_request_credential", lambda: non_sa_credential)
-        monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        monkeypatch.setattr(request_logging, "get_request_credential", lambda: non_sa_credential)
+        monkeypatch.setattr(request_logging, "get_config", _PassthroughConfig)
 
-        mw = sa_attribution.ServiceAccountAttributionMiddleware()
+        mw = request_logging.RequestLoggingMiddleware()
         with caplog.at_level(logging.DEBUG, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(mw.on_request(_ctx("tools/list"), _ok))
 
@@ -238,22 +238,22 @@ class TestServiceAccountAttributionMiddleware:
         call call_next so the request proceeds. ``creds_with`` is the layer
         that raises in the merged code path, but the same outcome must hold
         when get_request_credential itself raises."""
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
         from starlette.requests import Request
 
         def _raises():
             raise ValueError("The provided access token is invalid.")
 
-        monkeypatch.setattr(sa_attribution, "get_request_credential", _raises)
-        monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        monkeypatch.setattr(request_logging, "get_request_credential", _raises)
+        monkeypatch.setattr(request_logging, "get_config", _PassthroughConfig)
         if is_http:
             monkeypatch.setattr(
-                sa_attribution,
+                request_logging,
                 "get_http_request",
                 lambda: Request({"type": "http", "headers": []}),
             )
 
-        mw = sa_attribution.ServiceAccountAttributionMiddleware()
+        mw = request_logging.RequestLoggingMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(mw.on_request(_ctx("tools/list"), _ok))
 
@@ -267,20 +267,18 @@ class TestServiceAccountAttributionMiddleware:
             assert not hasattr(records[0], "user_agent")
 
     def test_logging_failure_does_not_break_the_request(self, monkeypatch, caplog):
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
 
-        monkeypatch.setattr(sa_attribution, "get_request_credential", _sa_credential)
-        monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        monkeypatch.setattr(request_logging, "get_request_credential", _sa_credential)
+        monkeypatch.setattr(request_logging, "get_config", _PassthroughConfig)
 
         def _raises(*args, **kwargs):
             raise RuntimeError("logging failed")
 
-        monkeypatch.setattr(sa_attribution.logger, "info", _raises)
+        monkeypatch.setattr(request_logging.logger, "info", _raises)
         with caplog.at_level(logging.DEBUG, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(
-                sa_attribution.ServiceAccountAttributionMiddleware().on_request(
-                    _ctx("tools/list"), _ok
-                )
+                request_logging.RequestLoggingMiddleware().on_request(_ctx("tools/list"), _ok)
             )
 
         assert result == "downstream-result"
@@ -290,18 +288,18 @@ class TestServiceAccountAttributionMiddleware:
         assert records[0].getMessage() == "MCP request logging failed"
 
 
-class TestServiceAccountAttributionMiddlewareJsonOutput:
+class TestRequestLoggingMiddlewareJsonOutput:
     """End-to-end: extras should round-trip through JsonFormatter as top-level
     JSON fields, matching the ticket's 'structured log output' requirement."""
 
     def test_structured_fields_round_trip_through_json_formatter(self, monkeypatch):
         import io
 
-        from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix import request_logging
         from mcp_hydrolix.log import JsonFormatter
 
-        monkeypatch.setattr(sa_attribution, "get_request_credential", _sa_credential)
-        monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        monkeypatch.setattr(request_logging, "get_request_credential", _sa_credential)
+        monkeypatch.setattr(request_logging, "get_config", _PassthroughConfig)
 
         stream = io.StringIO()
         handler = logging.StreamHandler(stream)
@@ -311,7 +309,7 @@ class TestServiceAccountAttributionMiddlewareJsonOutput:
         try:
             logger.addHandler(handler)
             logger.setLevel(logging.INFO)
-            mw = sa_attribution.ServiceAccountAttributionMiddleware()
+            mw = request_logging.RequestLoggingMiddleware()
             asyncio.run(mw.on_request(_ctx("tools/call", tool_name="list_databases"), _ok))
         finally:
             logger.removeHandler(handler)
@@ -328,12 +326,12 @@ class TestServiceAccountAttributionMiddlewareJsonOutput:
 
 
 async def test_http_initialize_list_and_call_without_sa(monkeypatch, caplog):
-    from mcp_hydrolix import mcp_server, sa_attribution, webapp
+    from mcp_hydrolix import mcp_server, request_logging, webapp
     from mcp_hydrolix.log import JsonFormatter
 
-    monkeypatch.setattr(sa_attribution, "get_request_credential", lambda: None)
+    monkeypatch.setattr(request_logging, "get_request_credential", lambda: None)
     monkeypatch.setattr(
-        sa_attribution,
+        request_logging,
         "get_config",
         lambda: _PassthroughConfig(UsernamePassword(username="u", password="p")),
     )

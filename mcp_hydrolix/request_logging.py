@@ -72,7 +72,7 @@ def _tool_fields(context: MiddlewareContext) -> dict[str, Any]:
     return {"tool_name": tool_name} if tool_name is not None else {}
 
 
-class ServiceAccountAttributionMiddleware(Middleware):
+class RequestLoggingMiddleware(Middleware):
     """Log one structured line per HTTP MCP request or service-account request.
 
     The log line carries ``service_account_id`` (and ``tool_name`` for
