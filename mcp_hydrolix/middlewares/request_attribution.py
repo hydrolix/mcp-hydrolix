@@ -49,14 +49,35 @@ def _client_info(ctx: Any) -> Optional[str]:
     return f"{name}/{version}" if version else str(name)
 
 
+def _meta_extra(meta: Any) -> dict[str, Any]:
+    """Application keys of a request ``_meta`` object (everything but the SDK's own fields)."""
+    return dict(getattr(meta, "model_extra", None) or {})
+
+
+def _request_meta(context: MiddlewareContext, ctx: Any) -> dict[str, Any]:
+    """The request's ``_meta`` application keys.
+
+    FastMCP rebuilds the request message before middleware runs and drops the
+    client's ``_meta``; the SDK's request context keeps the original, so it is
+    read first. ``message.meta`` is the fallback for a message that still carries it.
+    """
+    if ctx is not None:
+        try:
+            found = _meta_extra(getattr(ctx.request_context, "meta", None))
+            if found:
+                return found
+        except Exception:
+            logger.debug("attribution: request _meta unavailable", exc_info=True)
+    return _meta_extra(getattr(getattr(context, "message", None), "meta", None))
+
+
 def attribution_for(context: MiddlewareContext) -> RequestAttribution:
     """Extract the request inputs from FastMCP and resolve them; never raises."""
     # Lowercased, empty outside an HTTP request, and it never raises.
     headers = get_http_headers()
-    meta = getattr(getattr(context, "message", None), "meta", None)
-    meta_extra = getattr(meta, "model_extra", None) or {}
     client_info = session_id = None
     ctx = getattr(context, "fastmcp_context", None)
+    meta_extra = _request_meta(context, ctx)
     if ctx is not None:
         try:
             client_info = _client_info(ctx)
