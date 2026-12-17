@@ -1,0 +1,33 @@
+{
+  "synthetic": true,
+  "table": "parcel_checks",
+  "schema": [
+    {"name": "synth_stamp", "type": "DateTime", "nullable": false},
+    {"name": "synth_lane", "type": "String", "nullable": false},
+    {"name": "synth_octets", "type": "UInt64", "nullable": false},
+    {"name": "synth_fault", "type": "UInt8", "nullable": false},
+    {"name": "synth_delay_ms", "type": "Nullable(Float64)", "nullable": true}
+  ],
+  "rows": [
+    {"synth_stamp": "2031-04-12 23:59:59", "synth_lane": "lane_cobalt", "synth_octets": 999999, "synth_fault": 1, "synth_delay_ms": 99999},
+    {"synth_stamp": "2031-04-13 00:00:00", "synth_lane": "lane_cobalt", "synth_octets": 101, "synth_fault": 1, "synth_delay_ms": 30},
+    {"synth_stamp": "2031-04-13 00:10:00", "synth_lane": "lane_cobalt", "synth_octets": 203, "synth_fault": 1, "synth_delay_ms": 60},
+    {"synth_stamp": "2031-04-13 00:20:00", "synth_lane": "lane_ochre", "synth_octets": 307, "synth_fault": 1, "synth_delay_ms": 80},
+    {"synth_stamp": "2031-04-13 00:30:00", "synth_lane": "lane_pearl", "synth_octets": 409, "synth_fault": 0, "synth_delay_ms": 21},
+    {"synth_stamp": "2031-04-13 00:40:00", "synth_lane": "lane_slate", "synth_octets": 0, "synth_fault": 0, "synth_delay_ms": null},
+    {"synth_stamp": "2031-04-13 01:00:00", "synth_lane": "lane_cobalt", "synth_octets": 503, "synth_fault": 1, "synth_delay_ms": null},
+    {"synth_stamp": "2031-04-13 01:10:00", "synth_lane": "lane_cobalt", "synth_octets": 607, "synth_fault": 0, "synth_delay_ms": 90},
+    {"synth_stamp": "2031-04-13 01:20:00", "synth_lane": "lane_ochre", "synth_octets": 709, "synth_fault": 1, "synth_delay_ms": 100},
+    {"synth_stamp": "2031-04-13 01:30:00", "synth_lane": "lane_pearl", "synth_octets": 811, "synth_fault": 0, "synth_delay_ms": 63},
+    {"synth_stamp": "2031-04-13 03:00:00", "synth_lane": "lane_cobalt", "synth_octets": 907, "synth_fault": 0, "synth_delay_ms": 30},
+    {"synth_stamp": "2031-04-13 03:10:00", "synth_lane": "lane_cobalt", "synth_octets": 1009, "synth_fault": 0, "synth_delay_ms": 0},
+    {"synth_stamp": "2031-04-13 03:20:00", "synth_lane": "lane_pearl", "synth_octets": 1103, "synth_fault": 0, "synth_delay_ms": 21},
+    {"synth_stamp": "2031-04-13 03:59:59", "synth_lane": "lane_pearl", "synth_octets": 1201, "synth_fault": 0, "synth_delay_ms": 63},
+    {"synth_stamp": "2031-04-13 04:00:00", "synth_lane": "lane_ochre", "synth_octets": 999999, "synth_fault": 1, "synth_delay_ms": 99999}
+  ],
+  "references": [
+    {"expected": {"columns": ["hour_start", "inspection_count", "payload_bytes", "bytes_per_second"], "rows": [["2031-04-13 00:00:00", 5, 1020, 0.2833333333333333], ["2031-04-13 01:00:00", 4, 2630, 0.7305555555555555], ["2031-04-13 03:00:00", 4, 4220, 1.1722222222222223]], "numericAbsoluteTolerance": 1e-06}, "file": "hourly-payload.sql"},
+    {"expected": {"columns": ["synth_lane", "inspection_count", "measured_count", "mean_delay_ms"], "rows": [["lane_ochre", 2, 2, 90.0], ["lane_cobalt", 6, 5, 42.0]], "numericAbsoluteTolerance": 1e-06}, "file": "slowest-lanes.sql"},
+    {"expected": {"columns": ["synth_lane", "fault_count", "inspection_count", "fault_percentage"], "rows": [["lane_ochre", 2, 2, 100.0], ["lane_cobalt", 3, 6, 50.0], ["lane_pearl", 0, 4, 0.0], ["lane_slate", 0, 1, 0.0]], "numericAbsoluteTolerance": 1e-06}, "file": "lane-fault-rates.sql"}
+  ]
+}
