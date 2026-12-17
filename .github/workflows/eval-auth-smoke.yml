@@ -26,8 +26,8 @@ jobs:
 
       - name: Verify a live Claude response using GitHub OIDC
         env:
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
           CLAUDE_CODE_MAX_RETRIES: '0'
         run: |
