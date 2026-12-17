@@ -1,7 +1,7 @@
-"""Tests for the per-request service-account attribution middleware.
+"""Tests for HTTP request logging and service-account attribution.
 
-The middleware emits one structured log line per authenticated MCP request so
-log aggregators can attribute queries back to a specific service account.
+The middleware emits one structured log line per HTTP MCP request, with
+service-account attribution when available, and for stdio service-account requests.
 Creator-email attribution (per HDX-11151) is deferred until turbine grows a
 ``created_by`` field; see the module docstring for context.
 """
@@ -13,8 +13,11 @@ import json
 import logging
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import jwt
+import pytest
 
 from mcp_hydrolix.auth import (
     ServiceAccountToken,
@@ -79,13 +82,27 @@ async def _ok(_ctx) -> str:
 
 
 class TestServiceAccountAttributionMiddleware:
-    """Per-request attribution logging."""
+    """HTTP request logging and stdio service-account attribution."""
 
-    def test_logs_service_account_id_for_authenticated_request(self, monkeypatch, caplog):
+    @pytest.mark.parametrize("user_agent", [None, "", '  Client/1.2 (test; x64) "q" \\path\r\n  '])
+    @pytest.mark.parametrize("has_service_account", [False, True])
+    def test_logs_http_request(self, monkeypatch, caplog, user_agent, has_service_account):
         from mcp_hydrolix import sa_attribution
+        from mcp_hydrolix.log import JsonFormatter
+        from starlette.requests import Request
 
-        monkeypatch.setattr(sa_attribution, "get_request_credential", _sa_credential)
+        monkeypatch.setattr(
+            sa_attribution,
+            "get_request_credential",
+            _sa_credential if has_service_account else lambda: None,
+        )
         monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        headers = [] if user_agent is None else [(b"user-agent", user_agent.encode())]
+        monkeypatch.setattr(
+            sa_attribution,
+            "get_http_request",
+            lambda: Request({"type": "http", "headers": headers}),
+        )
 
         mw = sa_attribution.ServiceAccountAttributionMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
@@ -95,7 +112,19 @@ class TestServiceAccountAttributionMiddleware:
         records = [r for r in caplog.records if r.name == "mcp_hydrolix.sa_attribution"]
         assert len(records) == 1
         rec = records[0]
-        assert rec.service_account_id == "sa-uuid-123"
+        assert rec.getMessage() == "mcp_request"
+        if has_service_account:
+            assert rec.service_account_id == "sa-uuid-123"
+        else:
+            assert not hasattr(rec, "service_account_id")
+        assert rec.mcp_method == "tools/list"
+        serialized = JsonFormatter().format(rec)
+        assert len(serialized.splitlines()) == 1
+        payload = json.loads(serialized)
+        if user_agent is None:
+            assert "user_agent" not in payload
+        else:
+            assert payload["user_agent"] == user_agent
 
     def test_includes_tool_name_for_tool_calls(self, monkeypatch, caplog):
         from mcp_hydrolix import sa_attribution
@@ -111,10 +140,11 @@ class TestServiceAccountAttributionMiddleware:
         assert rec.service_account_id == "sa-uuid-123"
         assert rec.tool_name == "run_select_query"
 
+    @pytest.mark.parametrize("method", ["tools/list", "tools/call"])
     def test_does_not_log_when_no_request_credential_and_no_env_credential(
-        self, monkeypatch, caplog
+        self, monkeypatch, caplog, method
     ):
-        """No per-request credential AND no env-configured default credential
+        """Without HTTP, no per-request credential AND no env-configured default credential
         (``creds_with(None)`` raises ValueError) — middleware skips silently."""
         from mcp_hydrolix import sa_attribution
 
@@ -123,7 +153,7 @@ class TestServiceAccountAttributionMiddleware:
 
         mw = sa_attribution.ServiceAccountAttributionMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
-            result = asyncio.run(mw.on_request(_ctx("tools/list"), _ok))
+            result = asyncio.run(mw.on_request(_ctx(method, tool_name="list_databases"), _ok))
 
         assert result == "downstream-result"
         assert not any(r.name == "mcp_hydrolix.sa_attribution" for r in caplog.records)
@@ -150,9 +180,11 @@ class TestServiceAccountAttributionMiddleware:
         rec = next(r for r in caplog.records if r.name == "mcp_hydrolix.sa_attribution")
         assert rec.service_account_id == "sa-uuid-123"
         assert rec.tool_name == "list_databases"
+        assert not hasattr(rec, "user_agent")
+        assert not hasattr(rec, "mcp_method")
 
     def test_skips_log_when_env_default_credential_is_username_password(self, monkeypatch, caplog):
-        """If the server is started with HYDROLIX_USER/HYDROLIX_PASSWORD (no
+        """For stdio, if the server is started with HYDROLIX_USER/HYDROLIX_PASSWORD (no
         SA token), the env-default credential is a UsernamePassword. The
         middleware must skip cleanly via the isinstance guard — no log line,
         no DEBUG "logging failed" line, and call_next must still be invoked
@@ -179,7 +211,7 @@ class TestServiceAccountAttributionMiddleware:
     def test_skips_log_when_request_credential_is_not_a_service_account_token(
         self, monkeypatch, caplog
     ):
-        """If a non-SA credential is somehow on the request (e.g. a future
+        """Without HTTP, if a non-SA credential is somehow on the request (e.g. a future
         AccessToken subtype yielding UsernamePassword), the middleware must
         skip cleanly via the isinstance guard — no crash on the missing
         ``service_account_id`` attribute."""
@@ -199,31 +231,63 @@ class TestServiceAccountAttributionMiddleware:
         records = [r for r in caplog.records if r.name == "mcp_hydrolix.sa_attribution"]
         assert records == []
 
-    def test_invalid_request_token_does_not_break_the_request(self, monkeypatch, caplog):
+    @pytest.mark.parametrize("is_http", [False, True])
+    def test_invalid_request_token_does_not_break_the_request(self, monkeypatch, caplog, is_http):
         """If ``get_request_credential`` raises ValueError (e.g. malformed
-        per-request JWT), middleware must skip the log line cleanly and still
+        per-request JWT), middleware without HTTP must skip the log line cleanly and still
         call call_next so the request proceeds. ``creds_with`` is the layer
         that raises in the merged code path, but the same outcome must hold
         when get_request_credential itself raises."""
         from mcp_hydrolix import sa_attribution
+        from starlette.requests import Request
 
         def _raises():
             raise ValueError("The provided access token is invalid.")
 
         monkeypatch.setattr(sa_attribution, "get_request_credential", _raises)
         monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+        if is_http:
+            monkeypatch.setattr(
+                sa_attribution,
+                "get_http_request",
+                lambda: Request({"type": "http", "headers": []}),
+            )
 
         mw = sa_attribution.ServiceAccountAttributionMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
             result = asyncio.run(mw.on_request(_ctx("tools/list"), _ok))
 
         assert result == "downstream-result"
-        attribution_lines = [
-            r
-            for r in caplog.records
-            if r.name == "mcp_hydrolix.sa_attribution" and getattr(r, "service_account_id", None)
-        ]
-        assert attribution_lines == []
+        records = [r for r in caplog.records if r.name == "mcp_hydrolix.sa_attribution"]
+        assert len(records) == (1 if is_http else 0)
+        if is_http:
+            assert records[0].getMessage() == "mcp_request"
+            assert records[0].mcp_method == "tools/list"
+            assert not hasattr(records[0], "service_account_id")
+            assert not hasattr(records[0], "user_agent")
+
+    def test_logging_failure_does_not_break_the_request(self, monkeypatch, caplog):
+        from mcp_hydrolix import sa_attribution
+
+        monkeypatch.setattr(sa_attribution, "get_request_credential", _sa_credential)
+        monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
+
+        def _raises(*args, **kwargs):
+            raise RuntimeError("logging failed")
+
+        monkeypatch.setattr(sa_attribution.logger, "info", _raises)
+        with caplog.at_level(logging.DEBUG, logger="mcp_hydrolix.sa_attribution"):
+            result = asyncio.run(
+                sa_attribution.ServiceAccountAttributionMiddleware().on_request(
+                    _ctx("tools/list"), _ok
+                )
+            )
+
+        assert result == "downstream-result"
+        records = [r for r in caplog.records if r.name == "mcp_hydrolix.sa_attribution"]
+        assert len(records) == 1
+        assert records[0].levelno == logging.DEBUG
+        assert records[0].getMessage() == "MCP request logging failed"
 
 
 class TestServiceAccountAttributionMiddlewareJsonOutput:
@@ -260,3 +324,65 @@ class TestServiceAccountAttributionMiddlewareJsonOutput:
         assert payload["tool_name"] == "list_databases"
         assert "jti" not in payload
         assert "mcp_method" not in payload
+        assert "user_agent" not in payload
+
+
+async def test_http_initialize_list_and_call_without_sa(monkeypatch, caplog):
+    from mcp_hydrolix import mcp_server, sa_attribution, webapp
+    from mcp_hydrolix.log import JsonFormatter
+
+    monkeypatch.setattr(sa_attribution, "get_request_credential", lambda: None)
+    monkeypatch.setattr(
+        sa_attribution,
+        "get_config",
+        lambda: _PassthroughConfig(UsernamePassword(username="u", password="p")),
+    )
+    monkeypatch.setattr(mcp_server, "execute_cmd", AsyncMock(return_value="synthetic_database"))
+    monkeypatch.setattr(
+        webapp,
+        "get_config",
+        lambda: SimpleNamespace(mcp_server_transport="http", mcp_timeout=10),
+    )
+    requests = [
+        (
+            "initialize",
+            {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "private-body", "version": "1"},
+            },
+        ),
+        ("tools/list", {}),
+        ("tools/call", {"name": "list_databases", "arguments": {}}),
+    ]
+    user_agent = 'Client/1.2 (test; x64) "quotes" \\path'
+    app = webapp.create_app()
+    with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
+        async with (
+            app.app.router.lifespan_context(app.app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+                headers={
+                    "accept": "application/json, text/event-stream",
+                    "user-agent": user_agent,
+                    "authorization": "Bearer private-token",
+                    "cookie": "private-cookie",
+                },
+            ) as client,
+        ):
+            for request_id, (method, params) in enumerate(requests):
+                response = await client.post(
+                    "/mcp",
+                    json={"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+                )
+                assert response.status_code == 200, response.text
+                assert '"result"' in response.text and '"isError":true' not in response.text
+                assert "mcp-session-id" not in response.headers
+    records = [r for r in caplog.records if r.name == "mcp_hydrolix.sa_attribution"]
+    assert [r.mcp_method for r in records] == [method for method, _ in requests]
+    assert all(r.user_agent == user_agent and not hasattr(r, "service_account_id") for r in records)
+    assert records[2].tool_name == "list_databases"
+    serialized = "\n".join(JsonFormatter().format(r) for r in records)
+    for secret in ("private-token", "private-cookie", "private-body"):
+        assert secret not in serialized
