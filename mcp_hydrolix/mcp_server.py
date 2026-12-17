@@ -501,8 +501,8 @@ if HYDROLIX_CONFIG.metrics_enabled:
     mcp.add_middleware(MetricsMiddleware())
 
 
-# Per-request SA attribution logging (HDX-11151). Unconditional; see
-# mcp_hydrolix.sa_attribution for the temporary-stopgap rationale.
+# HTTP request logging and stdio SA attribution (HDX-11151). Unconditional; see
+# mcp_hydrolix.sa_attribution for the SA attribution temporary-stopgap rationale.
 mcp.add_middleware(ServiceAccountAttributionMiddleware())
 
 # Resolves the request half of hdx_query_admin_comment once per MCP request; the
