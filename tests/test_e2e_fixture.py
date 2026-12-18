@@ -14,6 +14,7 @@ from tests.e2e._fixture import (
     assert_result,
     load_fixture,
     provision,
+    query_payload,
     request,
     verify_references,
 )
@@ -157,18 +158,31 @@ def test_reference_results_match_synthetic_rows(fixture):
         db.close()
 
 
-def result(payload):
-    return SimpleNamespace(is_error=False, structured_content=payload)
+def result(payload, gateway=False):
+    return SimpleNamespace(
+        is_error=False,
+        structured_content=None if gateway else payload,
+        content=[SimpleNamespace(type="text", text=json.dumps(payload))],
+    )
+
+
+def query_client(replies, name="run_select_query"):
+    return SimpleNamespace(
+        list_tools=AsyncMock(return_value=[SimpleNamespace(name=name)]),
+        call_tool=AsyncMock(side_effect=replies),
+    )
 
 
 @pytest.mark.parametrize("mismatch", [False, True])
-async def test_references_run_once_after_visibility(fixture, mismatch):
-    replies = [result({"rows": [[15]]})] + [
-        result(dict(ref["expected"], truncated=False)) for ref in fixture["references"]
+@pytest.mark.parametrize("gateway", [False, True])
+async def test_references_run_once_after_visibility(fixture, mismatch, gateway):
+    payloads = [{"rows": [[15]]}] + [
+        dict(ref["expected"], truncated=False) for ref in fixture["references"]
     ]
     if mismatch:
-        replies[1].structured_content["rows"] = []
-    client = SimpleNamespace(call_tool=AsyncMock(side_effect=replies))
+        payloads[1]["rows"] = []
+    name = "core.run_select_query" if gateway else "run_select_query"
+    client = query_client([result(payload, gateway) for payload in payloads], name)
     if mismatch:
         with pytest.raises(FixtureError, match="row count"):
             await verify_references(client, fixture, NAME)
@@ -177,15 +191,46 @@ async def test_references_run_once_after_visibility(fixture, mismatch):
         await verify_references(client, fixture, NAME)
         assert client.call_tool.await_count == 4
     assert all(
-        f"FROM {NAME}.parcel_checks" in call.args[1]["query"]
+        call.args[0] == name and f"FROM {NAME}.parcel_checks" in call.args[1]["query"]
         for call in client.call_tool.await_args_list
     )
 
 
 async def test_visibility_is_bounded(fixture):
-    client = SimpleNamespace(call_tool=AsyncMock(return_value=result({"rows": [[0]]})))
+    client = query_client(None)
+    client.call_tool.return_value = result({"rows": [[0]]})
     with pytest.raises(FixtureError, match="visibility timed out"):
         await verify_references(client, fixture, NAME, timeout=0.01)
+
+
+@pytest.mark.parametrize("names", [[], ["a.run_select_query", "b.run_select_query"]])
+async def test_query_tool_must_be_unambiguous(fixture, names):
+    client = query_client([])
+    client.list_tools.return_value = [SimpleNamespace(name=name) for name in names]
+    with pytest.raises(FixtureError, match="exactly one"):
+        await verify_references(client, fixture, NAME)
+    client.call_tool.assert_not_called()
+
+
+def test_invalid_gateway_payload_is_not_accepted():
+    response = result({}, gateway=True)
+    response.content[0].text = "not JSON"
+    with pytest.raises(FixtureError, match="valid JSON"):
+        query_payload(response)
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+def test_epoch_timestamp_preserves_exact_reference_instant(fixture, offset):
+    expected = fixture["references"][0]["expected"]
+    rows = [list(row) for row in expected["rows"]]
+    for row in rows:
+        row[0] = datetime.fromisoformat(row[0]).replace(tzinfo=UTC).timestamp() + offset
+    payload = dict(expected, rows=rows, truncated=False)
+    if offset:
+        with pytest.raises(FixtureError, match="values/order"):
+            assert_result(payload, expected)
+    else:
+        assert_result(payload, expected)
 
 
 async def test_default_run_skips_before_requesting_harness(monkeypatch):

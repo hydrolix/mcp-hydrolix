@@ -179,11 +179,15 @@ def _same_cell(actual, expected, tolerance):
         )
     if isinstance(expected, str) and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", expected):
         try:
-            stamp = datetime.fromisoformat(actual)
+            stamp = (
+                datetime.fromtimestamp(actual, UTC)
+                if type(actual) in (int, float)
+                else datetime.fromisoformat(actual)
+            )
             if stamp.tzinfo:
                 stamp = stamp.astimezone(UTC).replace(tzinfo=None)
             return stamp == datetime.fromisoformat(expected)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError, OSError):
             return False
     return actual == expected
 
@@ -210,8 +214,28 @@ def assert_result(payload, expected):
             raise FixtureError("Reference result values/order do not match")
 
 
+def query_payload(result):
+    if result.structured_content is not None:
+        return result.structured_content
+    # Gateways may preserve the JSON text while omitting structuredContent.
+    if len(result.content) == 1 and result.content[0].type == "text":
+        try:
+            return json.loads(result.content[0].text)
+        except ValueError:
+            pass
+    raise FixtureError("Query result has no valid JSON payload")
+
+
 async def verify_references(client, fixture, project, timeout=180):
     """Wait for ingestion, then assert each reference exactly once."""
+    tools = [
+        tool.name
+        for tool in await client.list_tools()
+        if tool.name == "run_select_query" or tool.name.endswith(".run_select_query")
+    ]
+    if len(tools) != 1:
+        raise FixtureError("Expected exactly one advertised run_select_query tool")
+    query_tool = tools[0]
     stamps = [row["synth_stamp"] for row in fixture["rows"]]
     query = (
         f"SELECT count(*) AS fixture_rows FROM {project}.{fixture['table']} "
@@ -222,12 +246,12 @@ async def verify_references(client, fixture, project, timeout=180):
         async with asyncio.timeout(timeout):
             while True:
                 result = await client.call_tool(
-                    "run_select_query",
+                    query_tool,
                     {"query": query, "purpose": "Wait for synthetic fixture ingestion"},
                     raise_on_error=False,
                 )
                 if not result.is_error:
-                    rows = result.structured_content["rows"]
+                    rows = query_payload(result)["rows"]
                     count = rows[0][0]
                     if count > len(fixture["rows"]):
                         raise FixtureError("Fixture has unexpected extra rows")
@@ -238,10 +262,10 @@ async def verify_references(client, fixture, project, timeout=180):
         raise FixtureError("Fixture ingestion visibility timed out") from None
     for reference in fixture["references"]:
         result = await client.call_tool(
-            "run_select_query",
+            query_tool,
             {
                 "query": reference["sql"].format(project=project),
                 "purpose": "Verify an isolated synthetic fixture",
             },
         )
-        assert_result(result.structured_content, reference["expected"])
+        assert_result(query_payload(result), reference["expected"])

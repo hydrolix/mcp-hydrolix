@@ -388,7 +388,10 @@ def operator_state(_e2e_env_guard: E2EConfig) -> Generator[str | None, None, Non
 
 @pytest.fixture(scope="session")
 def cluster_state(
-    _e2e_env_guard: E2EConfig, operator_state: str | None, built_image: tuple[str, str]
+    _e2e_env_guard: E2EConfig,
+    operator_state: str | None,
+    built_image: tuple[str, str],
+    request: pytest.FixtureRequest,
 ) -> Generator[ClusterState, None, None]:
     cfg = _e2e_env_guard
     image, tag = built_image
@@ -408,23 +411,38 @@ def cluster_state(
     snap_path: Path | None = None
     original_containers: Any = None
     original_containers_set = False
+    override_attempted = False
     try:
         # Re-read the CR after taking the lock so precleanup operates on a
         # post-lock view of state.
         cr = read_cr(clients.custom, ctx)
-        original_containers = _idempotent_precleanup(clients, ctx, extract_containers(cr))
+        reuse_image = (
+            os.environ.get("MCP_HYDROLIX_E2E_FIXTURE_SMOKE") == "1"
+            and cfg.skip_build
+            and cfg.image_override
+            and cfg.image_tag_override
+            and not cfg.operator_image
+            and all(
+                item.path == Path(__file__).with_name("test_fixture_queries.py")
+                for item in request.session.items
+            )
+            and read_deployment_image(clients, ctx.namespace, cfg.deployment_name, CONTAINER_KEY)
+            == f"{image}:{tag}"
+        )
+        original_containers = extract_containers(cr)
+        if not reuse_image:
+            original_containers = _idempotent_precleanup(clients, ctx, original_containers)
         original_containers_set = True
         snap_path = snapshot_path_for(ctx)
         write_snapshot(snap_path, ctx, original_containers)
 
         # Snapshot Deployment generation BEFORE the CR patch so wait_for_rollout
         # doesn't satisfy readiness against pre-patch pods.
-        pre_patch_gen = read_deployment_generation(clients, ctx, _e2e_env_guard.deployment_name)
-        # Reusing the deployed image may leave the Deployment generation unchanged.
-        if read_deployment_image(clients, ctx.namespace, cfg.deployment_name, CONTAINER_KEY) == (
-            f"{image}:{tag}"
-        ):
-            pre_patch_gen = None
+        # Even a matching image override changes the operator's pod annotation.
+        # The focused reuse path still passes all mcp_ready checks below.
+        pre_patch_gen = (
+            None if reuse_image else read_deployment_generation(clients, ctx, cfg.deployment_name)
+        )
 
         state = ClusterState(
             ctx=ctx,
@@ -435,11 +453,13 @@ def cluster_state(
             expected_image=image,
             expected_tag=tag,
         )
-        apply_image_override(clients.custom, ctx, image, tag)
+        if not reuse_image:
+            override_attempted = True
+            apply_image_override(clients.custom, ctx, image, tag)
         yield state
     finally:
-        restore_ok = False
-        if original_containers_set:
+        restore_ok = not override_attempted
+        if original_containers_set and override_attempted:
             try:
                 restore_containers(clients.custom, ctx, original_containers)
                 restore_ok = True

@@ -83,6 +83,11 @@ test organization UUID, plus `MCP_HYDROLIX_E2E_FIXTURE_CUSTOMER` if required.
 Use an account allowed to create/delete projects, tables and transforms,
 ingest, and query.
 
+When running only this fixture test, `MCP_HYDROLIX_E2E_SKIP_BUILD=1` with explicit
+`MCP_HYDROLIX_E2E_IMAGE` and `MCP_HYDROLIX_E2E_IMAGE_TAG` reuses a matching deployed
+image without writing container overrides. Locking, readiness, pod-image and
+authenticated gateway checks still run; other E2E runs keep the deployment flow.
+
 ```bash
 MCP_HYDROLIX_E2E_ENV_FILE=/path/to/.env.e2e \
 MCP_HYDROLIX_E2E_FIXTURE_SMOKE=1 \
