@@ -25,12 +25,12 @@ def _ctx(*, transport="stdio", session_id="sid", client_name=None, client_versio
     return SimpleNamespace(
         transport=transport,
         session_id=session_id,
-        session=SimpleNamespace(client_params=SimpleNamespace(clientInfo=client_info)),
+        session=SimpleNamespace(client_params=SimpleNamespace(client_info=client_info)),
     )
 
 
 def _context(*, meta=None, ctx=None):
-    message = SimpleNamespace(meta=SimpleNamespace(model_extra=meta) if meta is not None else None)
+    message = SimpleNamespace(meta=meta)
     return SimpleNamespace(method="tools/call", message=message, fastmcp_context=ctx)
 
 
@@ -141,7 +141,7 @@ class TestRequestContextMeta:
     def test_request_context_meta_is_read_when_the_message_lost_it(self):
         ctx = _ctx(transport="streamable-http")
         ctx.request_context = SimpleNamespace(
-            meta=SimpleNamespace(model_extra={"io.hydrolix/agent": "rc/1", "model": "rc-model"})
+            meta={"io.hydrolix/agent": "rc/1", "model": "rc-model"}
         )
         got = attribution_for(_context(meta=None, ctx=ctx))
         assert (got.agent, got.model) == ("rc/1", "rc-model")

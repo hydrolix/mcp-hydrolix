@@ -684,7 +684,7 @@ class TestRunSelectQueryUnit:
         async with Client(mcp_server) as client:
             tools = await client.list_tools()
             run_query_tool = next(t for t in tools if t.name == "run_select_query")
-            schema_props = run_query_tool.inputSchema.get("properties", {})
+            schema_props = run_query_tool.input_schema.get("properties", {})
             assert "max_cells" in schema_props, (
                 "max_cells parameter must appear in the tool schema so LLM clients can use it"
             )

@@ -26,8 +26,8 @@ async def test_every_registered_tool_is_read_only(registered_tools):
         if name in WRITE_TOOLS_REQUIRING_CONFIRMATION:
             continue
         assert tool.annotations is not None, f"{name} has no annotations"
-        assert tool.annotations.readOnlyHint is True, f"{name} is not marked read-only"
-        assert tool.annotations.destructiveHint is False, f"{name} is marked destructive"
+        assert tool.annotations.read_only_hint is True, f"{name} is not marked read-only"
+        assert tool.annotations.destructive_hint is False, f"{name} is marked destructive"
 
 
 async def test_write_tools_declare_destructive_hint(registered_tools):
@@ -35,6 +35,6 @@ async def test_write_tools_declare_destructive_hint(registered_tools):
     assert not unknown, f"write-tool policy names unregistered tools: {sorted(unknown)}"
     for name in WRITE_TOOLS_REQUIRING_CONFIRMATION:
         annotations = registered_tools[name].annotations
-        assert annotations is not None and annotations.destructiveHint is True, (
+        assert annotations is not None and annotations.destructive_hint is True, (
             f"{name} is a write tool but does not declare destructiveHint=True"
         )

@@ -108,7 +108,15 @@ Every query the server runs carries attribution in two Hydrolix query settings; 
   * `session` is the server's session id on `stdio` and `sse`, where one session spans the client connection and so groups one agent run; the server generates it, the client never sees it. It is absent on the stateless HTTP transport, where `trace` is the join key.
 * `hdx_query_comment`: the required `purpose` argument of `run_select_query`, collapsed to single spaces and capped at 256 characters; a blank purpose sends nothing.
 
-The agent fields are resolved once per MCP request, in precedence order: the request headers `X-Hdx-Agent` (`<client>/<version>`), `X-Hdx-Model` and `traceparent`; then the `io.hydrolix/agent` and `io.hydrolix/model` keys of the request's MCP `_meta` (bare `agent` and `model` are accepted as a fallback); then the client name and version from the MCP `initialize` handshake when the transport keeps it (stdio does, the stateless HTTP transport does not). They are observability, not authorization.
+The agent fields are resolved once per MCP request, in precedence order: the request headers `X-Hdx-Agent` (`<client>/<version>`), `X-Hdx-Model` and `traceparent`; then the `io.hydrolix/agent` and `io.hydrolix/model` keys of the request's MCP `_meta` (bare `agent` and `model` are accepted as a fallback); then the client name and version the client reports to MCP. On the sessionless `2026-07-28` protocol the client can send these with every request, so they are available on every transport. On older protocol versions they come from the `initialize` handshake, which stdio and SSE keep and the stateless HTTP transport does not. They are observability, not authorization.
+
+### MCP protocol versions
+
+The server speaks the sessionless `2026-07-28` MCP protocol and the older handshake-based versions at the same time. Each client negotiates the newest version both sides support, so no setting is needed and existing clients keep working. The `sse` transport only carries the handshake-based versions.
+
+### Request logs
+
+Every MCP request made with a service account token writes one INFO `mcp_request` line carrying `service_account_id`, plus `tool_name` for tool calls. This covers every request the server receives, including `ping`, unknown methods and requests rejected as malformed. A `tools/call` that arrives without a tool name is logged without `tool_name` and is not counted in the tool metrics.
 
 ### Tool policy
 

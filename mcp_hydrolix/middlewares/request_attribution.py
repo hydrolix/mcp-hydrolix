@@ -40,8 +40,12 @@ def current_attribution() -> RequestAttribution:
 
 
 def _client_info(ctx: Any) -> Optional[str]:
-    """``<name>/<version>`` from the session's ``initialize`` params, when the transport kept them."""
-    info = getattr(getattr(ctx.session, "client_params", None), "clientInfo", None)
+    """``<name>/<version>`` from the client info the SDK session holds, when it has any.
+
+    It comes from the ``initialize`` handshake on connections that keep one, and from
+    each request's own ``_meta`` on the sessionless 2026-07-28 protocol.
+    """
+    info = getattr(getattr(ctx.session, "client_params", None), "client_info", None)
     name = getattr(info, "name", None)
     if not name:
         return None
@@ -50,8 +54,8 @@ def _client_info(ctx: Any) -> Optional[str]:
 
 
 def _meta_extra(meta: Any) -> dict[str, Any]:
-    """Application keys of a request ``_meta`` object (everything but the SDK's own fields)."""
-    return dict(getattr(meta, "model_extra", None) or {})
+    """The keys of a request ``_meta`` object, which MCP SDK 2 passes as a plain dict."""
+    return dict(meta or {})
 
 
 def _request_meta(context: MiddlewareContext, ctx: Any) -> dict[str, Any]:
