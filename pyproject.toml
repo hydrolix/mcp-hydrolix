@@ -12,8 +12,12 @@ requires-python = ">=3.13"
 dependencies = [
     # floor pinned to clear AIKIDO-2026-996382 (fastmcp) and AIKIDO-2026-535246
     # (fastmcp-slim), both fixed in 3.4.0, and GHSA-7xgj-8392-5q4r (fastmcp and
-    # fastmcp-slim; fixed in 3.4.10).
-    "fastmcp>=3.4.10,<3.5",
+    # fastmcp-slim; fixed in 3.4.10), and GHSA-c2xp-w798-5c6j / rr78-9cpj-xghq /
+    # 97m6-p7v2-w9h7 / 8wrm-97hg-3347 (high) and 7mhg-vrpr-rxvq / qj57-rjw3-rgx3 /
+    # cvh9-vvj6-7pf6 / jqv4-p99g-86r2 / 6gh9-rqmj-453h / j4mm-jcg5-fw93 /
+    # 53cj-f5h2-r9x2 / j2vv-4fhq-qj77 / cj55-7cfm-qvf5 / cvvj-vqcj-pr6v (all
+    # fixed by 3.4.17).
+    "fastmcp>=3.4.17,<3.5",
     # mcp is pulled in transitively via fastmcp; floor pinned to clear
     # CVE-2026-59950 / 52870 / 52869 (all fixed in 1.28.1) and AIKIDO-2026-639016
     # (fixed in 1.30.0).
@@ -52,28 +56,49 @@ constraint-dependencies = [
     "cryptography>=50.0.0",
     # via fastmcp-slim; CVE-2026-44681 (fixed in 1.6.12), CVE-2026-96760
     # (critical), 114615 / 114616 / 116672 (high), 114614 / 114617 / 114618 /
-    # 114619 / 114620 (fixed in 1.9.1).
-    "authlib>=1.9.1",
+    # 114619 / 114620 (fixed in 1.9.1), GHSA-vg67-6p2g-mfhc / 7j7q-pr24-2r3f /
+    # 8cj9-p42v-64gg / f7j6-p4qx-gq99 / j9px-qhmf-w8c3 (high) and
+    # 4gjv-v7fq-ghfp / 9qr6-8289-9j56 / 2mw8-rwrm-44hv / 5mqf-4prf-9r2m /
+    # cg3f-7pqx-v33v / xjwv-fw68-2chh / 7wgf-r6fq-5h3c (all fixed by 1.10.0).
+    "authlib>=1.10.0",
     # via clickhouse-connect/httpx/requests; GHSA-6q48-6c7w-9gw2 (critical;
     # fixed in 2026.10.18).
     "certifi>=2026.10.18",
-    # via email-validator; CVE-2026-114605 (fixed in 2.9.0).
-    "dnspython>=2.9.0",
+    # via email-validator; CVE-2026-114605 (fixed in 2.9.0), CVE-2026-128089
+    # (fixed in 2.9.2).
+    "dnspython>=2.9.2",
     # via fastmcp-slim; CVE-2026-114603 (fixed in 1.45.1).
     "opentelemetry-api>=1.45.1",
     # via authlib/fastmcp-slim; CVE-2026-119283 / 119284 (fixed in 1.7.6).
     "joserfc>=1.7.6",
     # via clickhouse-connect/requests; AIKIDO-2026-740601 / 499214 (high),
-    # 997635 / 193495 / 499458 (fixed in 2.8.0).
-    "urllib3>=2.8.0",
+    # 997635 / 193495 / 499458 (fixed in 2.8.0), CVE-2026-141412 / 141413 /
+    # 141414 (high) and 141415 (fixed in 2.8.1).
+    "urllib3>=2.8.1",
     # via kubernetes (dev); CVE-2026-49265 / 49264 (fixed in 4.0.0).
     "oauthlib>=4.0.0",
-    # via fastmcp-slim and virtualenv (dev); AIKIDO-2026-777134 (fixed in 4.11.11).
-    "platformdirs>=4.11.11",
+    # via fastmcp-slim and virtualenv (dev); AIKIDO-2026-777134 (fixed in 4.11.11),
+    # GHSA-2gh9-8m4r-2xwh / 9w45-w2cj-r5hx / jmm4-8x35-q6fq / mmf6-974m-4f43 /
+    # rjcv-6975-fwqp / 5pjc-393q-rwmf (fixed in 4.14.0).
+    "platformdirs>=4.14.0",
     # via rich; AIKIDO-2026-425066 (fixed in 4.1.0).
     "markdown-it-py>=4.1.0",
     # via anyio/httpx/requests; CVE-2026-45409 (fixed in 3.15).
     "idna>=3.15",
+    # via cyclopts; GHSA-qx2q-xxw7-587f (high; fixed in 2.2.0).
+    "rich-rst>=2.2.0",
+    # via fastmcp-slim/mcp; CVE-2026-155725 / 155940 / 156195 / 152758 (all fixed
+    # by 1.11.2).
+    "starlette>=1.11.2",
+    # via fastmcp-slim/mcp; AIKIDO-2026-984450 / 55791, CVE-2026-133424 / 133426 /
+    # 133428 (all fixed by 2.14.2).
+    "pydantic>=2.14.2",
+    # via fastmcp-slim/mcp; CVE-2026-154999 / 149228 / 154331 (all fixed by 0.0.36).
+    "python-multipart>=0.0.36",
+    # via fastmcp-slim/uvicorn; GHSA-6m5v-9gmr-5665 (fixed in 17.4).
+    "websockets>=17.4",
+    # via uvicorn; CVE-2026-7246 (fixed in 8.3.3).
+    "click>=8.3.3",
 ]
 
 [tool.hatch.metadata.hooks.custom]
