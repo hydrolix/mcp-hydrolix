@@ -140,6 +140,8 @@ def startup_banner() -> str:
 
 mcp = FastMCP(
     name=MCP_SERVER_NAME,
+    # Without this, clients are told FastMCP's version instead of ours.
+    version=SERVER_VERSION,
     auth=HydrolixCredentialChain(
         None, allow_token_query_param=HYDROLIX_CONFIG.allow_token_query_param
     ),
