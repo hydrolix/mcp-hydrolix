@@ -110,6 +110,18 @@ Every query the server runs carries attribution in two Hydrolix query settings; 
 
 The agent fields are resolved once per MCP request, in precedence order: the request headers `X-Hdx-Agent` (`<client>/<version>`), `X-Hdx-Model` and `traceparent`; then the `io.hydrolix/agent` and `io.hydrolix/model` keys of the request's MCP `_meta` (bare `agent` and `model` are accepted as a fallback); then the client name and version from the MCP `initialize` handshake when the transport keeps it (stdio does, the stateless HTTP transport does not). They are observability, not authorization.
 
+### HTTP client telemetry
+
+HTTP MCP requests reaching the middleware emit one INFO `mcp_request` event,
+including `initialize`, `tools/list`, and `tools/call`, even without a service
+account. It includes `mcp_method`, `user_agent` when present, `service_account_id`
+when available, and `tool_name` for tool calls. User-Agent is preserved as exposed
+by the HTTP framework, with normal JSON escaping and no sanitization or truncation;
+missing headers omit the field and empty headers remain empty. Proxy/parser limits
+still apply. Stdio logging is unchanged. User-Agent is only telemetry: it is not
+used for admin comments, identity, authorization or metric labels. No other headers
+or request bodies are added to the event, and HTTP remains stateless.
+
 ### Tool policy
 
 Every tool the server registers is read-only. A future write tool must declare `destructiveHint=True`, require confirmation from the client before it runs, and be added to the allow-list in `tests/test_write_tool_policy.py`; the test suite enforces this.
