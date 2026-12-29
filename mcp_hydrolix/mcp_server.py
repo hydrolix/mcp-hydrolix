@@ -480,9 +480,9 @@ if HYDROLIX_CONFIG.metrics_enabled:
         return Response(content=data, media_type=content_type)
 
     class MetricsMiddleware(Middleware):
-        async def on_request(self, context: MiddlewareContext, call_next) -> Any:
-            if context.method != "tools/call":
-                return await call_next(context)
+        # on_call_tool, not on_request: the latter also sees malformed tools/call
+        # requests, whose message is a raw dict with no usable tool name.
+        async def on_call_tool(self, context: MiddlewareContext, call_next) -> Any:
             tool_name = context.message.name
             metrics.METRICS.active_requests.inc()
             start = time.perf_counter()
