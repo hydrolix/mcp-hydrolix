@@ -7,7 +7,7 @@ in terms of FastMCP infrastructure
 from typing import Optional
 
 from fastmcp.server.dependencies import get_access_token
-from jwt import DecodeError
+from jwt import ExpiredSignatureError, InvalidTokenError
 
 from mcp_hydrolix.auth.credentials import (
     HydrolixCredential,
@@ -32,14 +32,18 @@ def get_request_credential() -> Optional[HydrolixCredential]:
     bearer). Callers typically pass the result to
     ``HydrolixConfig.creds_with(...)`` to fold in the env-supplied default.
 
-    Raises ``ValueError`` if a token is present but invalid or of an
-    unexpected access-token type.
+    Raises ``ValueError`` if a token is present but invalid, expired or of an
+    unexpected access-token type. Middleware calls this, and FastMCP reports any
+    other exception raised there to the client as "Internal server error".
     """
     if (token := get_access_token()) is not None:
         if isinstance(token, AccessToken):
             try:
                 return token.as_credential()
-            except DecodeError:
+            except ExpiredSignatureError:
+                raise ValueError("The provided access token has expired.")
+            except (InvalidTokenError, KeyError):
+                # KeyError: a well-formed JWT that lacks a claim we require.
                 raise ValueError("The provided access token is invalid.")
         else:
             raise ValueError(
