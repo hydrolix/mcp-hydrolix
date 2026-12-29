@@ -12,6 +12,7 @@ in-place (the default ``REGISTRY`` rejects duplicate names).
 
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
 from typing import Any, Callable
@@ -63,6 +64,64 @@ def _probe_filesystem_no_side_effects() -> dict[str, list[str]]:
     return {"hydrolix_registered": sorted(hydrolix_names)}
 
 
+def _probe_tool_metrics_over_http() -> dict:
+    """Send good and malformed requests to the real app; report replies and tool counts."""
+    import asyncio
+
+    import httpx
+    import jwt
+
+    from mcp_hydrolix import mcp_server, metrics
+    from mcp_hydrolix.webapp import create_app
+
+    @mcp_server.mcp.tool
+    async def probe() -> str:
+        return "ok"
+
+    claims = {"sub": "synthetic", "iss": "test", "iat": 1, "exp": 9999999999}
+    token = jwt.encode(claims, "k" * 32)
+    headers = {
+        "accept": "application/json, text/event-stream",
+        "authorization": f"Bearer {token}",
+    }
+
+    async def run() -> dict:
+        app = create_app()
+        inner = app.app
+        replies = {}
+        async with (
+            inner.router.lifespan_context(inner),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+
+            async def post(method: str, params: dict) -> dict:
+                body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+                text = (await client.post("/mcp", json=body, headers=headers)).text
+                return json.loads(next(x[6:] for x in text.splitlines() if x[:6] == "data: "))
+
+            handshake = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "synthetic", "version": "1"},
+            }
+            replies["server"] = (await post("initialize", handshake))["result"]["serverInfo"]
+            replies["good"] = await post("tools/call", {"name": "probe", "arguments": {}})
+            replies["no_name"] = await post("tools/call", {"arguments": {}})
+            replies["unknown_method"] = await post("no/such", {})
+        return replies
+
+    replies = asyncio.run(run())
+    counts = {
+        f"{s.labels['tool']}:{s.labels['status']}": s.value
+        for metric in metrics.METRICS.tool_calls_total._inner.collect()
+        for s in metric.samples
+        if s.name.endswith("_total")
+    }
+    return {"replies": replies, "counts": counts, "version": mcp_server.SERVER_VERSION}
+
+
 def _set_child_env(monkeypatch, *, metrics_enabled: str) -> None:
     monkeypatch.setenv("HYDROLIX_URL", "https://example.invalid")
     monkeypatch.setenv("HYDROLIX_METRICS_ENABLED", metrics_enabled)
@@ -92,6 +151,21 @@ class TestMetricsRegistrationInWorkers:
             "active_requests",
         ):
             assert result[field] == "_NoOpMetric", f"{field} was {result[field]!r}"
+
+
+class TestToolMetricsOverHttp:
+    """FastMCP 4 shows middleware requests that never reach a tool (HDX-13317)."""
+
+    def test_malformed_requests_get_protocol_errors_and_are_not_counted(self, monkeypatch) -> None:
+        _set_child_env(monkeypatch, metrics_enabled="true")
+        monkeypatch.setenv("HYDROLIX_MCP_SERVER_TRANSPORT", "http")
+        result = _run_in_child(_probe_tool_metrics_over_http)
+        replies = result["replies"]
+        assert replies["good"]["result"]["isError"] is False
+        assert replies["no_name"]["error"]["code"] == -32602
+        assert replies["unknown_method"]["error"]["code"] == -32601
+        assert result["counts"] == {"probe:success": 1.0}
+        assert replies["server"]["version"] == result["version"]
 
 
 class TestFilesystemSideEffects:
