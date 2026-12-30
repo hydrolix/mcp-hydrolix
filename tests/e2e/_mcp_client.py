@@ -1,6 +1,6 @@
 """Thin helpers around `fastmcp.Client` for the e2e suite.
 
-The MCP protocol layer (initialize handshake, SSE framing, JSON-RPC envelopes)
+The MCP protocol layer (version negotiation, SSE framing, JSON-RPC envelopes)
 is handled by `fastmcp.Client` itself — the same client the server is
 implemented against, so client/server parity is by construction.
 
@@ -21,14 +21,17 @@ from fastmcp.client.transports import StreamableHttpTransport
 PROTOCOL_VERSION = "2025-03-26"
 
 
-def make_client(host: str, token: str, *, timeout: float = 30.0) -> Client:
+def make_client(host: str, token: str, *, timeout: float = 30.0, mode: str = "auto") -> Client:
     """Build a `fastmcp.Client` configured for the cluster's `/mcp` endpoint.
+
+    ``mode`` picks the MCP protocol: ``"auto"`` negotiates the newest one, ``"legacy"``
+    uses the ``initialize`` handshake that older clients depend on.
 
     Caller is responsible for the `async with` context-manager lifecycle.
     """
     url = f"https://{host.rstrip('/')}/mcp"
     transport = StreamableHttpTransport(url=url, auth=token)
-    return Client(transport=transport, timeout=timeout)
+    return Client(transport=transport, timeout=timeout, mode=mode)
 
 
 def login_for_bearer_token(host: str, username: str, password: str, timeout: float = 15.0) -> str:

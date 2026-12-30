@@ -510,13 +510,16 @@ def mcp_ready(
     return cluster_state
 
 
-@pytest.fixture
-async def mcp_client(mcp_ready: ClusterState, bearer_token: str) -> AsyncGenerator[Client, None]:
+@pytest.fixture(params=["legacy", "auto"])
+async def mcp_client(
+    request: pytest.FixtureRequest, mcp_ready: ClusterState, bearer_token: str
+) -> AsyncGenerator[Client, None]:
     """Yields an entered, authed `fastmcp.Client`.
 
-    The MCP `initialize` handshake runs inside `__aenter__`. Tests that need
+    Each test runs once per MCP protocol: the older `initialize` handshake and the
+    newest version the server negotiates. That exchange runs inside `__aenter__`. Tests that need
     to assert the tool surface should do so explicitly (see
     `test_initialize_lists_expected_tools`).
     """
-    async with make_client(mcp_ready.hydrolix_host, bearer_token) as client:
+    async with make_client(mcp_ready.hydrolix_host, bearer_token, mode=request.param) as client:
         yield client
