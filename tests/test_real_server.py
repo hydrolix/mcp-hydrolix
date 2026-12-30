@@ -235,7 +235,7 @@ def test_bad_token_reason_reaches_the_client_and_the_log(http, label, reason):
 
 def test_timed_out_call_is_counted_and_logged_as_cancelled(http):
     assert http["timeout_error"]
-    assert any(m.startswith("Command cancelled") for m in http["timeout_logs"])
+    assert any(m.startswith("Stopped waiting for a command") for m in http["timeout_logs"])
     assert http["metrics"]["mcp_hydrolix_queries_total:cancelled"] == 1
 
 

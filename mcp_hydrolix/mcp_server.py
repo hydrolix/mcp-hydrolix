@@ -391,7 +391,8 @@ async def execute_query(
     except asyncio.CancelledError:
         # Not an Exception. FastMCP cancels the tool when its request ends early.
         logger.warning(
-            "Query cancelled: the request timed out, or the client disconnected or cancelled it"
+            "Stopped waiting for a query: the request timed out, or the client disconnected or "
+            "cancelled it. The query may still be running on the cluster."
         )
         status = "cancelled"
         raise
@@ -434,7 +435,8 @@ async def execute_cmd(query: str):
     except asyncio.CancelledError:
         # Not an Exception. FastMCP cancels the tool when its request ends early.
         logger.warning(
-            "Command cancelled: the request timed out, or the client disconnected or cancelled it"
+            "Stopped waiting for a command: the request timed out, or the client disconnected or "
+            "cancelled it. The command may still be running on the cluster."
         )
         status = "cancelled"
         raise
