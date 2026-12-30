@@ -20,6 +20,7 @@ import sqlglot.expressions as sqlglot_exp
 import urllib3
 from clickhouse_connect import common
 from clickhouse_connect.driver import httputil
+from clickhouse_connect.driver.asyncclient import AsyncClient
 from clickhouse_connect.driver.binding import format_query_value
 from dotenv import load_dotenv
 from fastmcp import FastMCP
@@ -159,6 +160,22 @@ mcp = FastMCP(
 logger.info(startup_banner())
 
 
+def _close_without_waiting(client: AsyncClient) -> None:
+    """Make closing the client return at once, even while a query is still running.
+
+    FastMCP cancels a tool whose request ends early, but the query keeps running in the
+    client's own thread. The driver's ``close`` waits for that thread, and does so in the
+    event loop's small default thread pool, which every new client also needs. A few
+    abandoned slow queries would therefore stall every other request in the worker.
+    """
+
+    async def close() -> None:
+        client.client.close()
+        client.executor.shutdown(wait=False)
+
+    client.close = close
+
+
 async def create_hydrolix_client(pool_mgr, request_credential: Optional[HydrolixCredential]):
     """
     Create a client for operations against query-head. Note that this eagerly issues requests for initialization
@@ -185,6 +202,7 @@ async def create_hydrolix_client(pool_mgr, request_credential: Optional[Hydrolix
         client = await clickhouse_connect.get_async_client(
             pool_mgr=pool_mgr, **HYDROLIX_CONFIG.get_client_config(request_credential)
         )
+        _close_without_waiting(client)
         # Test the connection
         version = client.client.server_version
         logger.info(f"Successfully connected to Hydrolix compatible with ClickHouse {version}")
