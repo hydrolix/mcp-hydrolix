@@ -148,7 +148,7 @@ def resolve_request_attribution(
     """Combine the extracted request inputs by precedence.
 
     Headers win because a gateway in front of the server sets them; the request's
-    ``_meta`` and the ``initialize`` client info are supplied by the client itself.
+    ``_meta`` and client info are supplied by the client itself.
     ``headers`` keys are lowercase, as FastMCP returns them. ``sub`` is not part of
     the result: it comes from the credential that authenticates the query.
     """

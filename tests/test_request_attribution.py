@@ -74,7 +74,7 @@ class TestAgentAttributionSources:
             )
         )
         assert got.agent == "claude-code/2.1.0"
-        assert got.session == "sid"
+        assert got.session == request_attribution.STDIO_SESSION_ID
 
     def test_sse_keeps_the_session(self):
         assert attribution_for(_context(ctx=_ctx(transport="sse"))).session == "sid"

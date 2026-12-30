@@ -1,8 +1,8 @@
 """Resolve the request half of the attribution once per MCP request (HDX-12008).
 
 This is the transport adapter for ``mcp_hydrolix.attribution``. It reads the
-HTTP headers, the request's MCP ``_meta``, the session's ``initialize`` client
-info and the session id inside the middleware, the one place where "this is
+HTTP headers, the request's MCP ``_meta``, the client info the client reports
+and the session id inside the middleware, the one place where "this is
 the request's ``_meta``" is unambiguous, and stores the result in a context
 variable that ``execute_query`` reads for every query the request issues. One
 tool call can issue several queries (a DESCRIBE per referenced table plus the
@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from contextvars import ContextVar
 from typing import Any, Final, Optional
+from uuid import uuid4
 
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware, MiddlewareContext
@@ -22,12 +23,10 @@ from mcp_hydrolix.attribution import RequestAttribution, resolve_request_attribu
 
 logger = logging.getLogger(__name__)
 
-# Transports whose session object lives for the whole client connection, so the
-# session id names one agent run. FastMCP generates it server-side there; the
-# client never sees it. On stateless streamable HTTP FastMCP would mint a fresh
-# UUID per request (pure log cardinality) unless the client sends
-# Mcp-Session-Id, so the field is omitted and trace is the join key instead.
-SESSION_TRANSPORTS: Final[frozenset[str]] = frozenset({"stdio", "sse"})
+# A stdio server process serves exactly one client, so one id per process names one
+# agent run. FastMCP's own session id cannot: on the sessionless 2026-07-28
+# protocol it changes on every request.
+STDIO_SESSION_ID: Final[str] = str(uuid4())
 
 _CURRENT: ContextVar[RequestAttribution] = ContextVar(
     "mcp_hydrolix_request_attribution", default=RequestAttribution()
@@ -75,6 +74,20 @@ def _request_meta(context: MiddlewareContext, ctx: Any) -> dict[str, Any]:
     return _meta_extra(getattr(getattr(context, "message", None), "meta", None))
 
 
+def _session_id(ctx: Any) -> Optional[str]:
+    """The id grouping one agent run, on the transports where a connection is one run.
+
+    On stateless streamable HTTP FastMCP would mint a fresh UUID per request (pure
+    log cardinality) unless the client sends Mcp-Session-Id, so the field is
+    omitted there and trace is the join key instead.
+    """
+    if ctx.transport == "stdio":
+        return STDIO_SESSION_ID
+    if ctx.transport == "sse":
+        return ctx.session_id
+    return None
+
+
 def attribution_for(context: MiddlewareContext) -> RequestAttribution:
     """Extract the request inputs from FastMCP and resolve them; never raises."""
     # Lowercased, empty outside an HTTP request, and it never raises.
@@ -85,8 +98,7 @@ def attribution_for(context: MiddlewareContext) -> RequestAttribution:
     if ctx is not None:
         try:
             client_info = _client_info(ctx)
-            if ctx.transport in SESSION_TRANSPORTS:
-                session_id = ctx.session_id
+            session_id = _session_id(ctx)
         except Exception:
             logger.debug("attribution: session fields unavailable", exc_info=True)
     return resolve_request_attribution(headers, meta_extra, client_info, session_id)
