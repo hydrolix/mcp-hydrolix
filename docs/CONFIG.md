@@ -125,9 +125,9 @@ JSON has no way to write NaN or infinity, so `run_select_query` returns them as 
 
 Each MCP request that uses a service account token, from the request or from `HYDROLIX_TOKEN`, writes one INFO `mcp_request` line carrying `service_account_id`, plus `tool_name` for tool calls. That includes `ping`, `server/discover`, unknown methods and requests with invalid parameters. A `tools/call` with malformed parameters is logged without `tool_name` and is not counted in the tool metrics.
 
-A request that sends an expired, malformed or incomplete token, or one issued in the future, writes one WARNING `mcp_request_unusable_token` line instead, carrying `reason` and `mcp_method`, plus `tool_name` for tool calls. The token itself is never logged. `HYDROLIX_TOKEN` is checked only at startup. Such a client can still connect and list tools; the reason reaches it as the error of its first tool call.
+A request that sends an expired, malformed or incomplete token, or one issued in the future, is answered with HTTP 401 and writes one WARNING `mcp_request_unusable_token` line instead, carrying the `reason`. The token itself is never logged. This is an early check: the server cannot verify a token's signature, so the cluster still decides whether it is genuine. `HYDROLIX_TOKEN` is checked only at startup.
 
-Notifications, and requests the transport rejects before MCP handling such as invalid JSON, write neither line. Method and tool names are cut to 128 characters.
+Notifications, and requests the transport rejects before MCP handling such as invalid JSON, write neither line. Tool names are cut to 128 characters.
 
 ### Tool policy
 

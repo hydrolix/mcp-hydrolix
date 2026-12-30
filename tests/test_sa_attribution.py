@@ -111,22 +111,16 @@ class TestServiceAccountAttributionMiddleware:
         assert rec.service_account_id == "sa-uuid-123"
         assert rec.tool_name == "run_select_query"
 
-    def test_client_chosen_names_are_cut_short(self, monkeypatch, caplog):
+    def test_client_chosen_name_is_cut_short(self, monkeypatch, caplog):
         from mcp_hydrolix import sa_attribution
 
-        def unusable():
-            raise ValueError("bad")
-
+        monkeypatch.setattr(sa_attribution, "get_request_credential", _sa_credential)
         monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
         mw = sa_attribution.ServiceAccountAttributionMiddleware()
         with caplog.at_level(logging.INFO, logger="mcp_hydrolix.sa_attribution"):
-            for credential in (_sa_credential, unusable):
-                monkeypatch.setattr(sa_attribution, "get_request_credential", credential)
-                asyncio.run(mw.on_request(_ctx("tools/call", tool_name="x" * 5000), _ok))
-            asyncio.run(mw.on_request(_ctx("y" * 5000), _ok))
+            asyncio.run(mw.on_request(_ctx("tools/call", tool_name="x" * 5000), _ok))
 
-        assert [len(r.tool_name) for r in caplog.records[:2]] == [128, 128]
-        assert len(caplog.records[2].mcp_method) == 128
+        assert len(caplog.records[0].tool_name) == 128
 
     def test_does_not_log_when_no_request_credential_and_no_env_credential(
         self, monkeypatch, caplog

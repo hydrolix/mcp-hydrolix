@@ -1,8 +1,7 @@
 """Per-request service-account attribution logging (HDX-11151).
 
 Emits one structured INFO log line per authenticated MCP request so log
-aggregators can tie queries back to a specific service account, or one WARNING
-when the request's token is unusable.
+aggregators can tie queries back to a specific service account.
 
 This is a temporary stopgap. The fuller picture lives on query-head, which
 will eventually log service-account queries directly; once that ships, this
@@ -33,7 +32,7 @@ from mcp_hydrolix.mcp_env import get_config
 
 logger = logging.getLogger(__name__)
 
-# The client chooses the method and tool names, and needs no valid token to be logged.
+# The client chooses the tool name, and its token is not proven genuine here.
 MAX_NAME_CHARS: Final[int] = 128
 
 
@@ -54,27 +53,16 @@ class ServiceAccountAttributionMiddleware(Middleware):
     absent, falls back to the env-configured default credential (the typical
     stdio case under Claude Code, where ``HYDROLIX_TOKEN`` is set at server
     launch and there is no per-request auth context).
-
-    A request whose token is unusable is logged as a warning with the reason and
-    then continues, so that a tool call can report the reason to the client.
     """
 
     async def on_request(self, context: MiddlewareContext, call_next) -> Any:
-        # Resolve the effective credential: per-request bearer first, env default
-        # as the fallback. The two steps fail for different reasons.
+        # Resolve the effective credential (per-request bearer first, env
+        # default fallback). ``creds_with`` raises ValueError when neither is
+        # available; in that case there's nothing to attribute, so skip
+        # logging entirely.
         try:
-            request_credential = get_request_credential()
-        except ValueError as err:
-            logger.warning(
-                "mcp_request_unusable_token",
-                extra={"mcp_method": str(context.method)[:MAX_NAME_CHARS], "reason": str(err)}
-                | _tool_fields(context),
-            )
-            return await call_next(context)
-        try:
-            credential = get_config().creds_with(request_credential)
+            credential = get_config().creds_with(get_request_credential())
         except ValueError:
-            # No credential is configured either, so there is nothing to attribute.
             return await call_next(context)
 
         # Best-effort logging. ``credential`` may be ``HydrolixCredential``

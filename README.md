@@ -180,6 +180,7 @@ Due to the wide variety in LLM architectures, not all models will proactively us
 When running with HTTP or SSE transport, a health check endpoint is available at `/health`. This endpoint:
 - Returns `200 OK` with the Hydrolix query-head's Clickhouse version if the server is healthy and can connect to Hydrolix
 - Returns `503 Service Unavailable` if the server cannot connect to the Hydrolix query-head
+- Returns `401 Unauthorized` if the request carries an invalid or expired token
 
 Example:
 ```bash

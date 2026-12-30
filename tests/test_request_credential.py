@@ -1,11 +1,11 @@
-"""Unusable bearer tokens reach the client as a clear error (HDX-13317).
+"""Unusable bearer tokens are turned away, and the reason is logged (HDX-13317).
 
-FastMCP 4 hides unexpected exceptions raised in middleware behind "Internal server
-error", so ``get_request_credential`` must turn every token problem into the one
-error type that the middleware handles.
+``tests/test_real_server.py`` checks what the client sees.
 """
 
 from __future__ import annotations
+
+import logging
 
 import jwt
 import pytest
@@ -21,32 +21,34 @@ def _encode(**changes) -> str:
     return jwt.encode(claims, "k" * 32)
 
 
-@pytest.fixture
-def present(monkeypatch):
-    async def _present(token: str) -> None:
-        access = await HydrolixCredentialChain(None).verify_token(token)
-        monkeypatch.setattr(auth, "get_access_token", lambda: access)
+UNUSABLE = {
+    "garbage": ("not-a-jwt", "is invalid"),
+    "expired": (_encode(exp=2), "has expired"),
+    "issued-in-future": (_encode(iat=9999999999), "not valid yet"),
+    "no-exp": (_encode(exp=None), "no 'exp' claim"),
+    "no-sub": (_encode(sub=None), "no 'sub' claim"),
+}
 
-    return _present
 
-
-async def test_valid_token_resolves(present):
-    await present(_encode())
+async def test_valid_token_is_accepted(monkeypatch):
+    access = await HydrolixCredentialChain(None).verify_token(_encode())
+    monkeypatch.setattr(auth, "get_access_token", lambda: access)
     assert get_request_credential().subject == "synthetic"
 
 
-@pytest.mark.parametrize(
-    ("token", "message"),
-    [
-        ("not-a-jwt", "invalid"),
-        (_encode(exp=2), "expired"),
-        (_encode(iat=9999999999), "not valid yet"),
-        (_encode(exp=None), "no 'exp' claim"),
-        (_encode(sub=None), "no 'sub' claim"),
-    ],
-    ids=["garbage", "expired", "issued-in-future", "no-exp", "no-sub"],
-)
-async def test_unusable_token_raises_with_the_reason(present, token, message):
-    await present(token)
-    with pytest.raises(ValueError, match=message):
+@pytest.mark.parametrize(("token", "reason"), UNUSABLE.values(), ids=UNUSABLE)
+async def test_unusable_token_is_rejected_and_logged(caplog, token, reason):
+    with caplog.at_level(logging.WARNING, logger="mcp_hydrolix.auth.mcp_providers"):
+        assert await HydrolixCredentialChain(None).verify_token(token) is None
+    (record,) = caplog.records
+    assert record.getMessage() == "mcp_request_unusable_token"
+    assert reason in record.reason
+    assert token not in str(record.__dict__)
+
+
+async def test_token_that_expires_after_it_was_accepted(monkeypatch):
+    access = await HydrolixCredentialChain(None).verify_token(_encode())
+    access.token = _encode(exp=2)
+    monkeypatch.setattr(auth, "get_access_token", lambda: access)
+    with pytest.raises(ValueError, match="has expired"):
         get_request_credential()

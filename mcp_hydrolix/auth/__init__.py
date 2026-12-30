@@ -7,7 +7,6 @@ in terms of FastMCP infrastructure
 from typing import Optional
 
 from fastmcp.server.dependencies import get_access_token
-from jwt import ExpiredSignatureError, ImmatureSignatureError, InvalidTokenError
 
 from mcp_hydrolix.auth.credentials import (
     HydrolixCredential,
@@ -32,29 +31,12 @@ def get_request_credential() -> Optional[HydrolixCredential]:
     bearer). Callers typically pass the result to
     ``HydrolixConfig.creds_with(...)`` to fold in the env-supplied default.
 
-    Raises ``ValueError`` if a token is present but cannot be used. The message is
-    safe to log and to show to the client; it never contains the token. Middleware
-    that calls this must catch it: FastMCP replaces unexpected exceptions from
-    middleware with "Internal server error", which hides the reason from the client.
+    Raises ``ValueError`` if the token can no longer be used, for example because it
+    expired after ``verify_token`` accepted it, or is of an unexpected type.
     """
     if (token := get_access_token()) is not None:
         if isinstance(token, AccessToken):
-            try:
-                return token.as_credential()
-            except ExpiredSignatureError as err:
-                raise ValueError("The provided access token has expired.") from err
-            except ImmatureSignatureError as err:
-                raise ValueError(
-                    "The provided access token is not valid yet. Check that the clocks of "
-                    "its issuer and this server agree."
-                ) from err
-            except KeyError as err:
-                # A well-formed JWT that lacks a claim ServiceAccountToken requires.
-                raise ValueError(
-                    f"The provided access token is invalid: it has no {err} claim."
-                ) from err
-            except InvalidTokenError as err:
-                raise ValueError("The provided access token is invalid.") from err
+            return token.as_credential()
         else:
             raise ValueError(
                 "Found non-hydrolix access token on request -- this should be impossible!"

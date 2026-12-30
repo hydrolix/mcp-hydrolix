@@ -514,7 +514,14 @@ async def liveness_check(request: Request) -> PlainTextResponse:
 @mcp.custom_route("/health", methods=["GET"])
 async def readiness_check(request: Request) -> PlainTextResponse:
     """Readiness endpoint: returns 200 only when able to connect to Hydrolix."""
-    credential = get_request_credential() or _load_k8s_service_credential()
+    credential = get_request_credential()
+    if credential is None:
+        if mcp.auth.sent_token(request):
+            # Never answer for a rejected token with the server's own credential.
+            return PlainTextResponse(
+                "ERROR - The provided access token is invalid or has expired", status_code=401
+            )
+        credential = _load_k8s_service_credential()
     try:
         async with await create_hydrolix_client(client_shared_pool, credential) as client:
             version = client.client.server_version

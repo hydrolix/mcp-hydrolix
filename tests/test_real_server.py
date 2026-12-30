@@ -56,11 +56,12 @@ def _probe_http(mode: str) -> dict:
 
     class Capture(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            keys = ("service_account_id", "tool_name", "mcp_method", "reason")
+            keys = ("service_account_id", "tool_name", "reason")
             found = {k: getattr(record, k) for k in keys if hasattr(record, k)}
             logs.append({"message": record.getMessage()} | found)
 
-    for name in ("mcp_hydrolix.sa_attribution", mcp_server.logger.name):
+    loggers = ("mcp_hydrolix.sa_attribution", "mcp_hydrolix.auth.mcp_providers")
+    for name in (*loggers, mcp_server.logger.name):
         logger = logging.getLogger(name)
         logger.addHandler(Capture())
         logger.setLevel(logging.INFO)
@@ -85,7 +86,8 @@ def _probe_http(mode: str) -> dict:
             async with asyncio.timeout(15):
                 while not server.started:
                     await asyncio.sleep(0.02)
-            url = f"http://127.0.0.1:{port}/mcp"
+            base = f"http://127.0.0.1:{port}"
+            url = f"{base}/mcp"
             out: dict = {"version": mcp_server.SERVER_VERSION}
 
             def connect(bearer: str) -> Client:
@@ -100,34 +102,47 @@ def _probe_http(mode: str) -> dict:
                 for name in ("boom", "no_such_tool"):
                     await client.call_tool(name, raise_on_error=False)
 
+            async def post(method: str, params: dict, bearer: str, raw) -> httpx.Response:
+                headers = {
+                    "accept": "application/json, text/event-stream",
+                    "authorization": f"Bearer {bearer}",
+                }
+                if mode == "auto":
+                    headers |= {"mcp-protocol-version": SESSIONLESS, "mcp-method": method}
+                    prefix = "io.modelcontextprotocol/"
+                    params = params | {
+                        "_meta": {
+                            f"{prefix}protocolVersion": SESSIONLESS,
+                            f"{prefix}clientInfo": {"name": "synth", "version": "1"},
+                            f"{prefix}clientCapabilities": {},
+                        }
+                    }
+                body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+                return await raw.post(url, json=body, headers=headers)
+
             async with httpx.AsyncClient(trust_env=False) as raw:
 
-                async def post(method: str, params: dict) -> dict:
-                    headers = {
-                        "accept": "application/json, text/event-stream",
-                        "authorization": f"Bearer {token()}",
-                    }
-                    if mode == "auto":
-                        headers |= {"mcp-protocol-version": SESSIONLESS, "mcp-method": method}
-                        prefix = "io.modelcontextprotocol/"
-                        params = params | {
-                            "_meta": {
-                                f"{prefix}protocolVersion": SESSIONLESS,
-                                f"{prefix}clientInfo": {"name": "synth", "version": "1"},
-                                f"{prefix}clientCapabilities": {},
-                            }
-                        }
-                    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-                    text = (await raw.post(url, json=body, headers=headers)).text
+                async def reply(method: str, params: dict) -> dict:
+                    text = (await post(method, params, token(), raw)).text
                     data = [x[6:] for x in text.splitlines() if x.startswith("data: ")]
                     return json.loads(data[0] if data else text)
 
                 drain()
-                out["unknown_method"] = (await post("no/such", {}))["error"]["code"]
+                out["unknown_method"] = (await reply("no/such", {}))["error"]["code"]
                 out["unknown_method_logs"] = drain()
-                out["listen"] = (await post("subscriptions/listen", {"notifications": {}}))["error"]
-                out["malformed"] = "error" in await post("tools/call", {"arguments": {}})
+                out["listen"] = (await reply("subscriptions/listen", {"notifications": {}}))[
+                    "error"
+                ]
+                out["malformed"] = "error" in await reply("tools/call", {"arguments": {}})
 
+            own_credential_used = []
+
+            async def own_credential(_pool, credential):
+                own_credential_used.append(credential)
+                raise RuntimeError("no cluster")
+
+            real_client = mcp_server.create_hydrolix_client
+            mcp_server.create_hydrolix_client = own_credential
             out["bad_tokens"] = {}
             bad = {
                 "expired": token(exp=2),
@@ -135,19 +150,29 @@ def _probe_http(mode: str) -> dict:
                 "no_sub": token(sub=None),
                 "garbage": "not-a-jwt",
             }
-            for label, bearer in bad.items():
-                async with connect(bearer) as client:
-                    tools = await client.list_tools()
+            async with httpx.AsyncClient(trust_env=False) as raw:
+                for label, bearer in bad.items():
                     drain()
-                    args = {"query": "SELECT 1", "purpose": "test"}
-                    got = await client.call_tool("run_select_query", args, raise_on_error=False)
-                    warned = [x for x in drain() if x["message"] == "mcp_request_unusable_token"]
-                    out["bad_tokens"][label] = {
-                        "listed": "run_select_query" in {t.name for t in tools},
-                        "error": got.content[0].text if got.is_error else None,
-                        "warnings": warned,
-                        "leaked": bearer in json.dumps(warned),
-                    }
+                    got = {}
+                    for method in ("initialize", "tools/list", "tools/call"):
+                        reply = await post(method, {}, bearer, raw)
+                        got[method] = [reply.status_code, reply.headers.get("www-authenticate")]
+                    got["warnings"] = drain()
+                    auth = {"authorization": f"Bearer {bearer}"}
+                    got["health"] = (await raw.get(f"{base}/health", headers=auth)).status_code
+                    drain()
+                    got["leaked"] = bearer in json.dumps(got)
+                    out["bad_tokens"][label] = got
+                out["own_credential_used"] = len(own_credential_used)
+                out["health_without_token"] = (await raw.get(f"{base}/health")).status_code
+            mcp_server.create_hydrolix_client = real_client
+            try:
+                async with connect(bad["expired"]) as client:
+                    await client.list_tools()
+                out["expired_client"] = "connected"
+            except Exception as exc:
+                out["expired_client"] = str(exc)
+            drain()
 
             mcp_server.create_hydrolix_client = hang
             try:
@@ -227,15 +252,25 @@ def test_malformed_requests_get_protocol_errors(http):
         ("garbage", "is invalid"),
     ],
 )
-def test_bad_token_reason_reaches_the_client_and_the_log(http, label, reason):
+def test_bad_token_is_turned_away_with_the_reason_logged(http, label, reason):
     got = http["bad_tokens"][label]
-    assert got["listed"]
-    assert reason in got["error"]
-    assert len(got["warnings"]) == 1
-    assert reason in got["warnings"][0]["reason"]
-    assert got["warnings"][0]["mcp_method"] == "tools/call"
-    assert got["warnings"][0]["tool_name"] == "run_select_query"
+    for method in ("initialize", "tools/list", "tools/call"):
+        status, challenge = got[method]
+        assert status == 401
+        assert 'error="invalid_token"' in challenge
+    assert [w["message"] for w in got["warnings"]] == ["mcp_request_unusable_token"] * 3
+    assert all(reason in w["reason"] for w in got["warnings"])
     assert not got["leaked"]
+
+
+def test_health_does_not_answer_a_bad_token_with_its_own_credential(http):
+    assert {got["health"] for got in http["bad_tokens"].values()} == {401}
+    assert http["own_credential_used"] == 0
+    assert http["health_without_token"] == 503, "without a token it still tries the cluster"
+
+
+def test_client_with_an_expired_token_cannot_connect(http):
+    assert http["expired_client"] != "connected"
 
 
 def test_timed_out_call_is_counted_and_logged_as_cancelled(http):
@@ -251,10 +286,9 @@ def test_tool_metrics(http):
         "mcp_hydrolix_tool_calls_total:probe:success": 1,
         "mcp_hydrolix_tool_calls_total:boom:error": 1,
         "mcp_hydrolix_tool_calls_total:no_such_tool:error": 1,
-        "mcp_hydrolix_tool_calls_total:run_select_query:error": 4,
         "mcp_hydrolix_tool_calls_total:list_databases:cancelled": 1,
     }
-    assert got["mcp_hydrolix_tool_call_duration_seconds_count:run_select_query"] == 4
+    assert got["mcp_hydrolix_tool_call_duration_seconds_count:boom"] == 1
     assert got["mcp_hydrolix_active_requests:"] == 0
 
 
