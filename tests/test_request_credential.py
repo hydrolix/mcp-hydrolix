@@ -1,7 +1,8 @@
 """Unusable bearer tokens reach the client as a clear error (HDX-13317).
 
 FastMCP 4 hides unexpected exceptions raised in middleware behind "Internal server
-error", so ``get_request_credential`` must turn every token problem into a ValueError.
+error", so ``get_request_credential`` must turn every token problem into the one
+error type that the middleware handles.
 """
 
 from __future__ import annotations
@@ -10,7 +11,11 @@ import jwt
 import pytest
 
 from mcp_hydrolix import auth
-from mcp_hydrolix.auth import HydrolixCredentialChain, get_request_credential
+from mcp_hydrolix.auth import (
+    HydrolixCredentialChain,
+    UnusableTokenError,
+    get_request_credential,
+)
 
 CLAIMS = {"sub": "synthetic", "iss": "test", "iat": 1, "exp": 9999999999}
 
@@ -39,13 +44,13 @@ async def test_valid_token_resolves(present):
     [
         ("not-a-jwt", "invalid"),
         (_encode(exp=2), "expired"),
-        (_encode(iat=9999999999), "invalid"),
-        (_encode(exp=None), "invalid"),
-        (_encode(sub=None), "invalid"),
+        (_encode(iat=9999999999), "not valid yet"),
+        (_encode(exp=None), "no 'exp' claim"),
+        (_encode(sub=None), "no 'sub' claim"),
     ],
     ids=["garbage", "expired", "issued-in-future", "no-exp", "no-sub"],
 )
-async def test_unusable_token_raises_value_error(present, token, message):
+async def test_unusable_token_raises_with_the_reason(present, token, message):
     await present(token)
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(UnusableTokenError, match=message):
         get_request_credential()

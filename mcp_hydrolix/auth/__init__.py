@@ -7,7 +7,7 @@ in terms of FastMCP infrastructure
 from typing import Optional
 
 from fastmcp.server.dependencies import get_access_token
-from jwt import ExpiredSignatureError, InvalidTokenError
+from jwt import ExpiredSignatureError, ImmatureSignatureError, InvalidTokenError
 
 from mcp_hydrolix.auth.credentials import (
     HydrolixCredential,
@@ -23,6 +23,13 @@ from mcp_hydrolix.auth.mcp_providers import (
 )
 
 
+class UnusableTokenError(ValueError):
+    """The request carries an access token that cannot be used.
+
+    The message is safe to log and to show to the client; it never contains the token.
+    """
+
+
 def get_request_credential() -> Optional[HydrolixCredential]:
     """Resolve the per-request Hydrolix credential from the FastMCP auth context.
 
@@ -32,19 +39,29 @@ def get_request_credential() -> Optional[HydrolixCredential]:
     bearer). Callers typically pass the result to
     ``HydrolixConfig.creds_with(...)`` to fold in the env-supplied default.
 
-    Raises ``ValueError`` if a token is present but invalid, expired or of an
-    unexpected access-token type. Middleware calls this, and FastMCP reports any
-    other exception raised there to the client as "Internal server error".
+    Raises ``UnusableTokenError`` if a token is present but invalid or expired, and
+    ``ValueError`` if it is of an unexpected access-token type. Middleware that calls
+    this must catch both: FastMCP answers any exception escaping middleware with
+    "Internal server error", which hides the reason from the client.
     """
     if (token := get_access_token()) is not None:
         if isinstance(token, AccessToken):
             try:
                 return token.as_credential()
-            except ExpiredSignatureError:
-                raise ValueError("The provided access token has expired.")
-            except (InvalidTokenError, KeyError):
-                # KeyError: a well-formed JWT that lacks a claim we require.
-                raise ValueError("The provided access token is invalid.")
+            except ExpiredSignatureError as err:
+                raise UnusableTokenError("The provided access token has expired.") from err
+            except ImmatureSignatureError as err:
+                raise UnusableTokenError(
+                    "The provided access token is not valid yet. Check that the clocks of "
+                    "its issuer and this server agree."
+                ) from err
+            except KeyError as err:
+                # A well-formed JWT that lacks a claim ServiceAccountToken requires.
+                raise UnusableTokenError(
+                    f"The provided access token is invalid: it has no {err} claim."
+                ) from err
+            except InvalidTokenError as err:
+                raise UnusableTokenError("The provided access token is invalid.") from err
         else:
             raise ValueError(
                 "Found non-hydrolix access token on request -- this should be impossible!"
@@ -61,5 +78,6 @@ __all__ = [
     "GetParamAuthBackend",
     "HydrolixCredentialChain",
     "TOKEN_PARAM",
+    "UnusableTokenError",
     "get_request_credential",
 ]

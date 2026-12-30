@@ -26,11 +26,16 @@ from typing import Any
 
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from mcp_hydrolix.auth import ServiceAccountToken, get_request_credential
+from mcp_hydrolix.auth import ServiceAccountToken, UnusableTokenError, get_request_credential
 from mcp_hydrolix.mcp_env import get_config
 
 
 logger = logging.getLogger(__name__)
+
+
+def _tool_fields(context: MiddlewareContext) -> dict[str, Any]:
+    name = getattr(context.message, "name", None) if context.method == "tools/call" else None
+    return {"tool_name": name} if name is not None else {}
 
 
 class ServiceAccountAttributionMiddleware(Middleware):
@@ -45,6 +50,9 @@ class ServiceAccountAttributionMiddleware(Middleware):
     absent, falls back to the env-configured default credential (the typical
     stdio case under Claude Code, where ``HYDROLIX_TOKEN`` is set at server
     launch and there is no per-request auth context).
+
+    A request whose token is unusable is logged as a warning with the reason and
+    then continues, so that a tool call can report the reason to the client.
     """
 
     async def on_request(self, context: MiddlewareContext, call_next) -> Any:
@@ -54,6 +62,12 @@ class ServiceAccountAttributionMiddleware(Middleware):
         # logging entirely.
         try:
             credential = get_config().creds_with(get_request_credential())
+        except UnusableTokenError as err:
+            logger.warning(
+                "mcp_request_unusable_token",
+                extra={"mcp_method": context.method, "reason": str(err)} | _tool_fields(context),
+            )
+            return await call_next(context)
         except ValueError:
             return await call_next(context)
 
@@ -64,14 +78,8 @@ class ServiceAccountAttributionMiddleware(Middleware):
         # unexpected logging-path failure can't turn into a request error.
         try:
             if isinstance(credential, ServiceAccountToken):
-                fields: dict[str, Any] = {
-                    "service_account_id": credential.service_account_id,
-                }
-                if context.method == "tools/call":
-                    tool_name = getattr(context.message, "name", None)
-                    if tool_name is not None:
-                        fields["tool_name"] = tool_name
-                logger.info("mcp_request", extra=fields)
+                fields = {"service_account_id": credential.service_account_id}
+                logger.info("mcp_request", extra=fields | _tool_fields(context))
         except Exception:
             logger.debug("SA attribution logging failed", exc_info=True)
 
