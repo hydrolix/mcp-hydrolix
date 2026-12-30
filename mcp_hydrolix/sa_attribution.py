@@ -1,7 +1,8 @@
 """Per-request service-account attribution logging (HDX-11151).
 
 Emits one structured INFO log line per authenticated MCP request so log
-aggregators can tie queries back to a specific service account.
+aggregators can tie queries back to a specific service account, or one WARNING
+when the request's token is unusable.
 
 This is a temporary stopgap. The fuller picture lives on query-head, which
 will eventually log service-account queries directly; once that ships, this
@@ -22,7 +23,7 @@ workflow.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Final
 
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
@@ -32,10 +33,13 @@ from mcp_hydrolix.mcp_env import get_config
 
 logger = logging.getLogger(__name__)
 
+# The client chooses the method and tool names, and needs no valid token to be logged.
+MAX_NAME_CHARS: Final[int] = 128
+
 
 def _tool_fields(context: MiddlewareContext) -> dict[str, Any]:
     name = getattr(context.message, "name", None) if context.method == "tools/call" else None
-    return {"tool_name": name} if name is not None else {}
+    return {"tool_name": str(name)[:MAX_NAME_CHARS]} if name is not None else {}
 
 
 class ServiceAccountAttributionMiddleware(Middleware):
@@ -65,7 +69,8 @@ class ServiceAccountAttributionMiddleware(Middleware):
         except UnusableTokenError as err:
             logger.warning(
                 "mcp_request_unusable_token",
-                extra={"mcp_method": context.method, "reason": str(err)} | _tool_fields(context),
+                extra={"mcp_method": str(context.method)[:MAX_NAME_CHARS], "reason": str(err)}
+                | _tool_fields(context),
             )
             return await call_next(context)
         except ValueError:
