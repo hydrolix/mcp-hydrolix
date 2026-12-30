@@ -14,6 +14,7 @@ from typing import (
 )
 
 import clickhouse_connect
+import fastmcp
 import sqlglot
 import sqlglot.errors as sqlglot_errors
 import sqlglot.expressions as sqlglot_exp
@@ -138,6 +139,11 @@ def startup_banner() -> str:
         f"transport {HYDROLIX_CONFIG.mcp_server_transport}"
     )
 
+
+# The tools never change while the server runs, so there is nothing to subscribe to,
+# and each open subscription would hold one of the worker's connection slots.
+# FastMCP reads this when the server is created.
+fastmcp.settings.enable_subscriptions_listen = False
 
 mcp = FastMCP(
     name=MCP_SERVER_NAME,

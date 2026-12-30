@@ -125,6 +125,7 @@ def _probe_http(mode: str) -> dict:
                 drain()
                 out["unknown_method"] = (await post("no/such", {}))["error"]["code"]
                 out["unknown_method_logs"] = drain()
+                out["listen"] = (await post("subscriptions/listen", {"notifications": {}}))["error"]
                 out["malformed"] = "error" in await post("tools/call", {"arguments": {}})
 
             out["bad_tokens"] = {}
@@ -206,6 +207,10 @@ def test_requests_are_logged_with_the_service_account(http):
     assert {"message": "mcp_request", "service_account_id": "synthetic"} in http[
         "unknown_method_logs"
     ]
+
+
+def test_clients_cannot_hold_subscription_streams_open(http):
+    assert http["listen"]["code"] == -32601
 
 
 def test_malformed_requests_get_protocol_errors(http):
