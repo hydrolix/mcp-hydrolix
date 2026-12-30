@@ -64,4 +64,5 @@
 ## Risks / Trade-offs
 
 - Clock skew: verified that FastMCP `JWTVerifier` (3.3.0, `fastmcp/server/auth/providers/jwt.py`) accepts no `leeway` parameter on `__init__` and applies none internally (PyJWT default 0; hand-rolled `exp < time.time()` check has no tolerance either). Clients with skewed clocks against the IdP will see spurious 401s near token expiry. This is **unmitigated by this change**; a follow-up would have to extend FastMCP itself (or wrap its verify call) to add tolerance. Out of scope here.
+- FastMCP 4.2.12, which the server now uses, still applies no tolerance to `exp`. It also rejects tokens before their `nbf` time, with 30 seconds of tolerance.
 - JWKS key rotation: out of scope; worker restart required to pick up rotated keys.

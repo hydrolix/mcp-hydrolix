@@ -55,8 +55,8 @@
 
 ### Decision: session-per-transport
 
-- **Choice:** `session` is `ctx.session_id` on `stdio` and `sse` only, and absent on `streamable-http`.
-- **Why:** On stdio and SSE the session object lives for the client connection, so the id groups one agent run, even though FastMCP generates it server-side and the client never sees it. On the stateless streamable-HTTP app FastMCP would mint a fresh UUID per request unless the client sends `Mcp-Session-Id`, which is pure log cardinality; there `trace` is the join key. Reading `Mcp-Session-Id` directly is left to FastMCP (review feedback).
+- **Choice:** `session` is one id per server process on `stdio`, `ctx.session_id` on `sse`, and absent on `streamable-http`. (Updated by HDX-13317; it was `ctx.session_id` on both.)
+- **Why:** A stdio process serves one client, and FastMCP's own id changes on every request of the sessionless `2026-07-28` protocol. On SSE the session object lives for the client connection, so the id groups one agent run, even though FastMCP generates it server-side and the client never sees it. On the stateless streamable-HTTP app FastMCP would mint a fresh UUID per request unless the client sends `Mcp-Session-Id`, which is pure log cardinality; there `trace` is the join key. Reading `Mcp-Session-Id` directly is left to FastMCP (review feedback).
 - **Alternatives:** Gate on the configured transport string — silently dropped SSE and used the config's vocabulary for a runtime fact. Read the header ourselves — a protocol detail FastMCP already owns.
 - **Binding:** The gate MUST use `ctx.transport`; the docs MUST say what `session` means per transport.
 
@@ -69,7 +69,7 @@
 
 ## Risks / Trade-offs
 
-- [Stateless HTTP has no `initialize` client info] → `agent` comes from `X-Hdx-Agent` when a gateway sets it; otherwise `trace` joins with the gateway's audit log.
+- [Stateless HTTP has no client info on handshake-based protocol versions] → `agent` comes from `X-Hdx-Agent` when a gateway sets it; otherwise `trace` joins with the gateway's audit log.
 - [A client sets `X-Hdx-Agent` or `_meta` itself] → recorded as attested by the client; sanitization bounds the blast radius to log pollution. The docs say so.
 - [Core starts filling `hydro.logs.user` for service accounts] → two records of the same identity, possibly a UUID beside a name; the docs name `user` as authoritative.
 - [Unparseable SQL with an inline `SETTINGS hdx_query_admin_comment`] → passes, per the deliberate fail-open stripper; the maintainer accepted that trade.

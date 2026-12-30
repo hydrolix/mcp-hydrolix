@@ -9,8 +9,9 @@ business logic.
 The MCP protocol layer (version negotiation, SSE framing, JSON-RPC envelopes)
 is exercised through `fastmcp.Client` — the canonical client from the same
 library the server is built on, so client/server parity is by construction.
-Each tool test runs twice, on the older handshake protocol and on the newest one
-the server negotiates. Only the auth-401 test still uses raw `httpx`, because the 401 signal is
+Each smoke test that calls a tool runs twice, on the older handshake protocol and on
+the newest one the server negotiates; the operator tunables test uses only the
+newest. Only the auth-401 test still uses raw `httpx`, because the 401 signal is
 clearer at the HTTP layer than as a wrapped fastmcp exception.
 
 It is excluded from default test runs and from the pre-push hook. Four

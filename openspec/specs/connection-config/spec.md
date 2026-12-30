@@ -349,11 +349,11 @@ The `/version` probe URL in `_check_parameterized_query_support` SHALL use `vers
 
 ### Requirement: FastMCP instructions wiring
 
-**(Transitional — will be REMOVED when the five deprecated aliases are dropped in a future change.)** The `FastMCP` constructor SHALL receive `instructions=HYDROLIX_CONFIG.deprecation_notice`. When `deprecation_notice` is `None`, behavior matches the current codebase (no instructions). When non-`None`, every new MCP session's `InitializeResult.instructions` delivers the external advisory.
+**(Transitional — will be REMOVED when the five deprecated aliases are dropped in a future change.)** The `FastMCP` constructor SHALL receive `instructions=HYDROLIX_CONFIG.deprecation_notice`. When `deprecation_notice` is `None`, behavior matches the current codebase (no instructions). When non-`None`, the `initialize` or `server/discover` result delivers the external advisory to each client.
 
 #### Scenario: External deprecation delivered per session
 - **WHEN** external deprecated aliases are detected
-- **THEN** ✅ `FastMCP` is constructed with `instructions` set to the external deprecation message, and each client session receives this in `InitializeResult.instructions`
+- **THEN** ✅ `FastMCP` is constructed with `instructions` set to the external deprecation message, and each client receives this in its `initialize` or `server/discover` result
 
 #### Scenario: No deprecation -- no instructions
 - **WHEN** no deprecated aliases are detected

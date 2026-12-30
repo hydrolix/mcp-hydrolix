@@ -102,8 +102,8 @@ class RequestAttribution:
 
     The fields are independent of one another: ``agent``, ``model`` and ``trace``
     each come from their own header or ``_meta`` key and any of them can be
-    absent on its own; ``session`` is set on stdio and SSE, where one session
-    spans the client connection, and absent on stateless HTTP. ``sub`` is not a
+    absent on its own; ``session`` is set on stdio (one id per process) and SSE
+    (one per connection), and absent on stateless HTTP. ``sub`` is not a
     field: it belongs to the credential the query authenticates with and is
     rendered from it, so no value of this type can claim a subject.
     """

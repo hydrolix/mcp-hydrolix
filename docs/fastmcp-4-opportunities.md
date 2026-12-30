@@ -1,7 +1,6 @@
 # FastMCP 4 features to consider
 
-The move to FastMCP 4 (HDX-13317) deliberately kept behaviour the same and adopted
-nothing new. This page records the FastMCP 4 features that look useful for this
+The move to FastMCP 4 (HDX-13317) deliberately adopted no new features. This page records the FastMCP 4 features that look useful for this
 server so that they can be picked up as separate work. It was written against FastMCP
 4.2.12; check the [FastMCP docs](https://gofastmcp.com) before starting on any of them.
 
@@ -31,9 +30,9 @@ clients that use the new protocol and choose to cache.
 
 On the new protocol, HTTP requests name the method and tool in the `Mcp-Method` and
 `Mcp-Name` headers. A gateway in front of the server can apply per-tool routing, rate
-limits or audit rules without parsing the request body. Clients on older protocols send
-neither header, so a limit or audit rule must still inspect the body, or refuse the
-request, when they are missing.
+limits or audit rules without parsing the request body. The server checks the headers
+against the body only when `MCP-Protocol-Version` is `2026-07-28`. For any other request a
+limit or audit rule must ignore them and inspect the body, or refuse the request.
 
 ### Server-hosted skills
 

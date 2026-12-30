@@ -39,9 +39,9 @@ def get_request_credential() -> Optional[HydrolixCredential]:
     bearer). Callers typically pass the result to
     ``HydrolixConfig.creds_with(...)`` to fold in the env-supplied default.
 
-    Raises ``UnusableTokenError`` if a token is present but invalid or expired, and
+    Raises ``UnusableTokenError`` if a token is present but cannot be used, and
     ``ValueError`` if it is of an unexpected access-token type. Middleware that calls
-    this must catch both: FastMCP answers any exception escaping middleware with
+    this must catch both: FastMCP replaces unexpected exceptions from middleware with
     "Internal server error", which hides the reason from the client.
     """
     if (token := get_access_token()) is not None:

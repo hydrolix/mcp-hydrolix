@@ -60,7 +60,7 @@ Every `HydrolixCredential` MUST expose `subject`: a token's `sub` claim or the b
 
 ### Requirement: Agent Attribution Sources
 
-The server MUST resolve `agent`, `model`, `session` and `trace` once per MCP request, in the protocol layer, in this precedence: the request headers `X-Hdx-Agent`, `X-Hdx-Model` and `traceparent`; then the `io.hydrolix/agent` and `io.hydrolix/model` keys of the request's MCP `_meta`, with the bare `agent` and `model` keys as a fallback; then the client name and version from the `initialize` handshake. `session` MUST be the server's session id on `stdio` and `sse` and MUST be absent on `streamable-http`. Resolution MUST never raise, and every query the request issues MUST read the same resolved values.
+The server MUST resolve `agent`, `model`, `session` and `trace` once per MCP request, in the protocol layer, in this precedence: the request headers `X-Hdx-Agent`, `X-Hdx-Model` and `traceparent`; then the `io.hydrolix/agent` and `io.hydrolix/model` keys of the request's MCP `_meta`, with the bare `agent` and `model` keys as a fallback; then the client name and version the client reports to MCP. `session` MUST be one id per server process on `stdio`, the connection's session id on `sse`, and MUST be absent on `streamable-http`. Resolution MUST never raise, and every query the request issues MUST read the same resolved values.
 
 #### Scenario: Headers Take Precedence
 
@@ -74,8 +74,8 @@ The server MUST resolve `agent`, `model`, `session` and `trace` once per MCP req
 
 #### Scenario: Client Info Fallback And Stdio Session
 
-- **WHEN** no headers and no `_meta` fields are present on stdio and the `initialize` client info is `claude-code` `2.1.0`
-- **THEN** `agent` is `claude-code/2.1.0` and `session` is the server's session id
+- **WHEN** no headers and no `_meta` fields are present on stdio and the client reports itself to MCP as `claude-code` `2.1.0`
+- **THEN** `agent` is `claude-code/2.1.0` and `session` is the server process's id
 
 #### Scenario: Stateless HTTP Has No Session
 

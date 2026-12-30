@@ -93,7 +93,7 @@ These map to per-query Hydrolix/ClickHouse settings sent with every query:
   * Note: this is unrelated to `HYDROLIX_QUERIES_POOL_SIZE`, which sizes the client-side query thread pool
 * `HYDROLIX_METRICS_ENABLED`: Enable Prometheus metrics
   * Default: `"false"`
-  * The `status` label on `mcp_hydrolix_tool_calls_total` and `mcp_hydrolix_queries_total` is `success`, `error` or `cancelled`. A call is `cancelled` when its request times out (`HYDROLIX_MCP_REQUEST_TIMEOUT`) or the client disconnects or cancels it, so an alert on failing calls should include it
+  * The `status` label on `mcp_hydrolix_tool_calls_total` and `mcp_hydrolix_queries_total` is `success`, `error` or `cancelled`. A call is `cancelled` when its request times out (`HYDROLIX_MCP_REQUEST_TIMEOUT`), the client disconnects or, on `stdio` and `sse`, the client cancels it, so an alert on failing calls should include it. The server only stops waiting; the query may keep running on the cluster until `HYDROLIX_QUERY_TIMEOUT_SECS`
 
 ### Query text handling
 
@@ -113,7 +113,7 @@ The agent fields are resolved once per MCP request, in precedence order: the req
 
 ### MCP protocol versions
 
-The server speaks the sessionless `2026-07-28` MCP protocol and the older handshake-based versions at the same time. Each client negotiates the newest version both sides support, so no setting is needed and existing clients keep working. Clients that negotiate over the `sse` transport get a handshake-based version.
+The server speaks the sessionless `2026-07-28` MCP protocol and the older handshake-based versions at the same time. Each client negotiates the newest version both sides support, so no setting is needed and existing clients keep working. Clients that negotiate over the `sse` transport get a handshake-based version. The server does not offer `subscriptions/listen`, because its tools never change while it runs.
 
 An `sse` connection belongs to the token that opened it. A client that switches to a new token must reconnect; until it does, its requests are answered with 404 `Could not find session`.
 
@@ -125,9 +125,9 @@ JSON has no way to write NaN or infinity, so `run_select_query` returns them as 
 
 Each MCP request that uses a service account token, from the request or from `HYDROLIX_TOKEN`, writes one INFO `mcp_request` line carrying `service_account_id`, plus `tool_name` for tool calls. That includes `ping`, `server/discover`, unknown methods and requests with invalid parameters. A `tools/call` with malformed parameters is logged without `tool_name` and is not counted in the tool metrics.
 
-A request whose token is expired, not valid yet or otherwise unusable writes one WARNING `mcp_request_unusable_token` line instead, carrying `reason` and `mcp_method`, plus `tool_name` for tool calls. The token itself is never logged. Such a client can still connect and list tools; the reason reaches it as the error of its first tool call.
+A request that sends an expired, malformed or incomplete token, or one issued in the future, writes one WARNING `mcp_request_unusable_token` line instead, carrying `reason` and `mcp_method`, plus `tool_name` for tool calls. The token itself is never logged. `HYDROLIX_TOKEN` is checked only at startup. Such a client can still connect and list tools; the reason reaches it as the error of its first tool call.
 
-Notifications, and requests the transport rejects before MCP handling such as invalid JSON, write neither line.
+Notifications, and requests the transport rejects before MCP handling such as invalid JSON, write neither line. Method and tool names are cut to 128 characters.
 
 ### Tool policy
 
