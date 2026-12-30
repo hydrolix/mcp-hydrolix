@@ -153,6 +153,17 @@ class TestListDatabasesAndTables:
 class TestRunSelectQueryBasic:
     """``run_select_query`` result shape, aggregation, joins, and error paths."""
 
+    async def test_non_finite_values_come_back_as_null(self, mcp_server, setup_test_database):
+        """An average over no rows is NaN, and dividing floats by zero is infinite."""
+        test_db, test_table, _ = setup_test_database
+        query = (
+            f"SELECT count() AS n, avgIf(age, age > 200) AS a, 1.0 / 0 AS b, [1.5, nan] AS c "
+            f"FROM {test_db}.{test_table}"
+        )
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("run_select_query", {"query": query, "purpose": "test"})
+        assert result.structured_content["rows"] == [[4, None, None, [1.5, None]]]
+
     async def test_run_select_query_success(self, mcp_server, setup_test_database):
         """Test running a successful SELECT query."""
         test_db, test_table, _ = setup_test_database
@@ -713,6 +724,27 @@ class TestRunSelectQueryUnit:
         assert query_result["total_row_count"] == 100_000
         assert "total_row_count" in query_result["message"]
         assert "100,000" in query_result["message"]
+
+    async def test_non_finite_values_do_not_fail_the_query(self, monkeypatch, mcp_server):
+        """One NaN cell must not cost the client every other row."""
+        nan, inf = float("nan"), float("inf")
+        rows = [["a", 1.5], ["b", nan], ["c", -inf], ["d", [1.0, inf]], ["e", {"k": nan}]]
+
+        async def fake_query(*_args, **_kwargs):
+            return {"columns": ["k", "v"], "rows": rows}
+
+        monkeypatch.setattr("mcp_hydrolix.mcp_server.execute_query", fake_query)
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "run_select_query", {"query": "SELECT k, v FROM t", "purpose": "test"}
+            )
+        assert result.structured_content["rows"] == [
+            ["a", 1.5],
+            ["b", None],
+            ["c", None],
+            ["d", [1.0, None]],
+            ["e", {"k": None}],
+        ]
 
 
 class TestHydrolixConfigValidation:

@@ -58,6 +58,18 @@ class TestCoerceCell:
     def test_decimal_basic(self):
         assert coerce_cell(Decimal("123.456")) == "123.456"
 
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_floats_become_null_at_any_depth(self, value):
+        """JSON cannot hold them, and FastMCP rejects a result that contains one."""
+        assert coerce_cell(value) is None
+        assert coerce_cell([1.0, value]) == [1.0, None]
+        assert coerce_cell((1.0, [value])) == [1.0, [None]]
+        assert coerce_cell({"k": {"n": value}, "ok": 2.0}) == {"k": {"n": None}, "ok": 2.0}
+
+    def test_nested_values_that_are_not_floats_are_untouched(self):
+        when = datetime(2024, 1, 15, tzinfo=timezone.utc)
+        assert coerce_cell([when, Decimal("1.5")]) == [when, Decimal("1.5")]
+
     def test_decimal_precision_preserved(self):
         assert (
             coerce_cell(Decimal("0.123456789012345678901234567890"))
