@@ -57,7 +57,7 @@ class TestRequestTimeoutMiddleware:
         statuses = [m["status"] for m in sent if m["type"] == "http.response.start"]
         assert statuses == [200]
 
-    def test_request_timeout_middleware_returns_504_on_timeout(self):
+    def test_request_timeout_middleware_returns_504_on_timeout(self, caplog):
         from mcp_hydrolix.middleware import RequestTimeoutMiddleware
 
         async def app(scope, receive, send):
@@ -66,11 +66,13 @@ class TestRequestTimeoutMiddleware:
             await send({"type": "http.response.body", "body": b"ok"})
 
         middleware = RequestTimeoutMiddleware(app, timeout=0.01)
-        sent, _ = asyncio.run(_collect_response(middleware, _http_scope()))
+        with caplog.at_level(logging.WARNING, logger="mcp_hydrolix.middleware"):
+            sent, _ = asyncio.run(_collect_response(middleware, _http_scope()))
 
         starts = [m for m in sent if m["type"] == "http.response.start"]
         assert len(starts) == 1, "expected an http.response.start message"
         assert starts[0]["status"] == 504
+        assert "Request timeout" in caplog.text
 
     def test_request_timeout_middleware_truncates_on_timeout_after_headers(self, caplog):
         from mcp_hydrolix.middleware import RequestTimeoutMiddleware

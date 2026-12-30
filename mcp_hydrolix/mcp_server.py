@@ -388,6 +388,13 @@ async def execute_query(
             return HdxQueryResult(
                 columns=list(res.column_names), rows=[list(row) for row in res.result_rows]
             )
+    except asyncio.CancelledError:
+        # Not an Exception. FastMCP cancels the tool when its request ends early.
+        logger.warning(
+            "Query cancelled: the request timed out, or the client disconnected or cancelled it"
+        )
+        status = "cancelled"
+        raise
     except Exception as err:
         logger.error(f"Error executing query: {err}")
         status = "error"
@@ -424,6 +431,13 @@ async def execute_cmd(query: str):
             res = await client.command(query, settings=_pool_settings())
             logger.info("Command executed successfully.")
             return res
+    except asyncio.CancelledError:
+        # Not an Exception. FastMCP cancels the tool when its request ends early.
+        logger.warning(
+            "Command cancelled: the request timed out, or the client disconnected or cancelled it"
+        )
+        status = "cancelled"
+        raise
     except Exception as err:
         logger.error(f"Error executing command: {err}")
         status = "error"
@@ -490,6 +504,9 @@ if HYDROLIX_CONFIG.metrics_enabled:
             try:
                 result = await call_next(context)
                 return result
+            except asyncio.CancelledError:
+                status = "cancelled"
+                raise
             except Exception:
                 status = "error"
                 raise
