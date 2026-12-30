@@ -51,6 +51,7 @@ class RequestTimeoutMiddleware:
             await asyncio.wait_for(self.app(scope, receive, send_wrapper), timeout=self.timeout)
         except asyncio.TimeoutError:
             if not started:
+                logger.warning("Request timeout: %s %s", scope.get("method"), scope.get("path"))
                 await PlainTextResponse("Gateway Timeout", status_code=504)(scope, receive, send)
             else:
                 # ASGI forbids a second http.response.start, so we cannot rewrite

@@ -14,12 +14,14 @@ from typing import (
 )
 
 import clickhouse_connect
+import fastmcp
 import sqlglot
 import sqlglot.errors as sqlglot_errors
 import sqlglot.expressions as sqlglot_exp
 import urllib3
 from clickhouse_connect import common
 from clickhouse_connect.driver import httputil
+from clickhouse_connect.driver.asyncclient import AsyncClient
 from clickhouse_connect.driver.binding import format_query_value
 from dotenv import load_dotenv
 from fastmcp import FastMCP
@@ -138,8 +140,15 @@ def startup_banner() -> str:
     )
 
 
+# The tools never change while the server runs, so there is nothing to subscribe to,
+# and each open subscription would hold one of the worker's connection slots.
+# FastMCP reads this when the server is created.
+fastmcp.settings.enable_subscriptions_listen = False
+
 mcp = FastMCP(
     name=MCP_SERVER_NAME,
+    # Without this, clients are told FastMCP's version instead of ours.
+    version=SERVER_VERSION,
     auth=HydrolixCredentialChain(
         None, allow_token_query_param=HYDROLIX_CONFIG.allow_token_query_param
     ),
@@ -155,6 +164,22 @@ mcp = FastMCP(
 # Startup banner. Emitted once at import (after logging is configured by
 # main()/webapp) so operators see which brand/version is actually running.
 logger.info(startup_banner())
+
+
+def _close_without_waiting(client: AsyncClient) -> None:
+    """Make closing the client return at once, even while a query is still running.
+
+    FastMCP cancels a tool whose request ends early, but the query keeps running in the
+    client's own thread. The driver's ``close`` waits for that thread, and does so in the
+    event loop's small default thread pool, which every new client also needs. A few
+    abandoned slow queries would therefore stall every other request in the worker.
+    """
+
+    async def close() -> None:
+        client.client.close()
+        client.executor.shutdown(wait=False)
+
+    client.close = close
 
 
 async def create_hydrolix_client(pool_mgr, request_credential: Optional[HydrolixCredential]):
@@ -183,6 +208,7 @@ async def create_hydrolix_client(pool_mgr, request_credential: Optional[Hydrolix
         client = await clickhouse_connect.get_async_client(
             pool_mgr=pool_mgr, **HYDROLIX_CONFIG.get_client_config(request_credential)
         )
+        _close_without_waiting(client)
         # Test the connection
         version = client.client.server_version
         logger.info(f"Successfully connected to Hydrolix compatible with ClickHouse {version}")
@@ -261,6 +287,12 @@ def _parse_hydrolix_version(version_str: str) -> Optional[tuple[int, int]]:
         return None
 
 
+# Each probe holds a thread of the event loop's default pool until it returns, so an
+# endpoint that accepts the connection and never answers must not hold it for long.
+_VERSION_TIMEOUT: Final[urllib3.Timeout] = urllib3.Timeout(connect=5, read=5)
+_VERSION_RETRIES: Final[urllib3.Retry] = urllib3.Retry(connect=0, read=0)
+
+
 async def _check_parameterized_query_support() -> bool:
     """Return True if this Hydrolix instance supports parameterized queries (>= v5.12).
 
@@ -295,7 +327,12 @@ async def _check_parameterized_query_support() -> bool:
 
         try:
             response = await asyncio.to_thread(
-                client_shared_pool.request, "GET", url, headers=headers
+                client_shared_pool.request,
+                "GET",
+                url,
+                headers=headers,
+                timeout=_VERSION_TIMEOUT,
+                retries=_VERSION_RETRIES,
             )
         except Exception as e:
             logger.warning(
@@ -386,6 +423,14 @@ async def execute_query(
             return HdxQueryResult(
                 columns=list(res.column_names), rows=[list(row) for row in res.result_rows]
             )
+    except asyncio.CancelledError:
+        # Not an Exception. FastMCP cancels the tool when its request ends early.
+        logger.warning(
+            "Stopped waiting for a query: the request timed out, or the client disconnected or "
+            "cancelled it. The query may still be running on the cluster."
+        )
+        status = "cancelled"
+        raise
     except Exception as err:
         logger.error(f"Error executing query: {err}")
         status = "error"
@@ -422,6 +467,14 @@ async def execute_cmd(query: str):
             res = await client.command(query, settings=_pool_settings())
             logger.info("Command executed successfully.")
             return res
+    except asyncio.CancelledError:
+        # Not an Exception. FastMCP cancels the tool when its request ends early.
+        logger.warning(
+            "Stopped waiting for a command: the request timed out, or the client disconnected or "
+            "cancelled it. The command may still be running on the cluster."
+        )
+        status = "cancelled"
+        raise
     except Exception as err:
         logger.error(f"Error executing command: {err}")
         status = "error"
@@ -461,7 +514,14 @@ async def liveness_check(request: Request) -> PlainTextResponse:
 @mcp.custom_route("/health", methods=["GET"])
 async def readiness_check(request: Request) -> PlainTextResponse:
     """Readiness endpoint: returns 200 only when able to connect to Hydrolix."""
-    credential = get_request_credential() or _load_k8s_service_credential()
+    credential = get_request_credential()
+    if credential is None:
+        if mcp.auth.sent_token(request):
+            # Never answer for a rejected token with the server's own credential.
+            return PlainTextResponse(
+                "ERROR - The provided access token is invalid or has expired", status_code=401
+            )
+        credential = _load_k8s_service_credential()
     try:
         async with await create_hydrolix_client(client_shared_pool, credential) as client:
             version = client.client.server_version
@@ -478,9 +538,9 @@ if HYDROLIX_CONFIG.metrics_enabled:
         return Response(content=data, media_type=content_type)
 
     class MetricsMiddleware(Middleware):
-        async def on_request(self, context: MiddlewareContext, call_next) -> Any:
-            if context.method != "tools/call":
-                return await call_next(context)
+        # on_call_tool, not on_request: the latter also sees malformed tools/call
+        # requests, whose message is a raw dict with no usable tool name.
+        async def on_call_tool(self, context: MiddlewareContext, call_next) -> Any:
             tool_name = context.message.name
             metrics.METRICS.active_requests.inc()
             start = time.perf_counter()
@@ -488,6 +548,9 @@ if HYDROLIX_CONFIG.metrics_enabled:
             try:
                 result = await call_next(context)
                 return result
+            except asyncio.CancelledError:
+                status = "cancelled"
+                raise
             except Exception:
                 status = "error"
                 raise

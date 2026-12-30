@@ -1,9 +1,11 @@
 """Authentication backends and providers for MCP Hydrolix server."""
 
+import logging
 import time
 from abc import abstractmethod, ABC
 from typing import List, ClassVar, Final, Optional
 
+import jwt
 from fastmcp.server.auth import AccessToken as FastMCPAccessToken, AuthProvider
 from mcp.server.auth.middleware.auth_context import (
     AuthContextMiddleware as McpAuthContextMiddleware,
@@ -19,6 +21,8 @@ from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection, Request
 
 from mcp_hydrolix.auth.credentials import HydrolixCredential, ServiceAccountToken
+
+logger = logging.getLogger(__name__)
 
 TOKEN_PARAM: Final[str] = "token"
 
@@ -73,7 +77,13 @@ class GetParamAuthBackend(AuthenticationBackend):
 
 class AccessToken(FastMCPAccessToken, ABC):
     @abstractmethod
-    def as_credential(self) -> HydrolixCredential: ...
+    def as_credential(self) -> HydrolixCredential:
+        """The credential this token stands for.
+
+        Raises ``ValueError`` with the reason if it cannot be used. The message never
+        contains the token.
+        """
+        ...
 
 
 class HydrolixCredentialChain(AuthProvider):
@@ -97,7 +107,22 @@ class HydrolixCredentialChain(AuthProvider):
         expected_issuer: Optional[str] = None
 
         def as_credential(self) -> ServiceAccountToken:
-            return ServiceAccountToken(self.token, self.expected_issuer)
+            try:
+                return ServiceAccountToken(self.token, self.expected_issuer)
+            except jwt.ExpiredSignatureError as err:
+                raise ValueError("The provided access token has expired.") from err
+            except jwt.ImmatureSignatureError as err:
+                raise ValueError(
+                    "The provided access token is not valid yet. Check that the clocks of "
+                    "its issuer and this server agree."
+                ) from err
+            except KeyError as err:
+                # A well-formed JWT that lacks a claim ServiceAccountToken requires.
+                raise ValueError(
+                    f"The provided access token is invalid: it has no {err} claim."
+                ) from err
+            except jwt.InvalidTokenError as err:
+                raise ValueError("The provided access token is invalid.") from err
 
     def __init__(self, expected_issuer: Optional[str], *, allow_token_query_param: bool = True):
         """
@@ -113,11 +138,13 @@ class HydrolixCredentialChain(AuthProvider):
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """
-        This is responsible for validating and authenticating the `token`.
+        Turn away a `token` that cannot be used, so that the client gets a 401 and can
+        renew it. This is an early check, not proof: the signature cannot be verified here,
+        and the cluster decides whether a token is genuine.
         See ChainedAuthBackend for how the token is obtained in the first place.
         Authorization is performed by individual endpoints via `fastmcp.server.dependencies.get_access_token`
         """
-        return HydrolixCredentialChain.ServiceAccountAccess(
+        access = HydrolixCredentialChain.ServiceAccountAccess(
             token=token,
             client_id=HydrolixCredentialChain.ServiceAccountAccess.FAKE_CLIENT_ID,
             scopes=[HydrolixCredentialChain.ServiceAccountAccess.FAKE_SCOPE],
@@ -126,6 +153,23 @@ class HydrolixCredentialChain(AuthProvider):
             claims={},
             expected_issuer=self.expected_issuer,
         )
+        try:
+            access.as_credential()
+        except ValueError as err:
+            # The client only gets a general message, so the reason has to be logged.
+            logger.warning("mcp_request_unusable_token", extra={"reason": str(err)})
+            return None
+        return access
+
+    def sent_token(self, conn: HTTPConnection) -> bool:
+        """Whether the request carries a token at all, usable or not.
+
+        Routes that work without a token need this: to them, a token that
+        ``verify_token`` turned away looks the same as none.
+        """
+        if conn.headers.get("Authorization", "").lower().startswith("bearer "):
+            return True
+        return self.allow_token_query_param and TOKEN_PARAM in conn.query_params
 
     def backends(self) -> List[AuthenticationBackend]:
         """The per-request credential sources, in precedence order."""

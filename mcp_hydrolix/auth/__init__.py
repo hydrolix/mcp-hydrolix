@@ -7,7 +7,6 @@ in terms of FastMCP infrastructure
 from typing import Optional
 
 from fastmcp.server.dependencies import get_access_token
-from jwt import DecodeError
 
 from mcp_hydrolix.auth.credentials import (
     HydrolixCredential,
@@ -32,15 +31,12 @@ def get_request_credential() -> Optional[HydrolixCredential]:
     bearer). Callers typically pass the result to
     ``HydrolixConfig.creds_with(...)`` to fold in the env-supplied default.
 
-    Raises ``ValueError`` if a token is present but invalid or of an
-    unexpected access-token type.
+    Raises ``ValueError`` if the token can no longer be used, for example because it
+    expired after ``verify_token`` accepted it, or is of an unexpected type.
     """
     if (token := get_access_token()) is not None:
         if isinstance(token, AccessToken):
-            try:
-                return token.as_credential()
-            except DecodeError:
-                raise ValueError("The provided access token is invalid.")
+            return token.as_credential()
         else:
             raise ValueError(
                 "Found non-hydrolix access token on request -- this should be impossible!"

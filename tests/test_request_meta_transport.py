@@ -2,7 +2,8 @@
 
 FastMCP rebuilds the request message before middleware runs, so the client's
 ``_meta`` is only on the SDK request context. These tests drive a real FastMCP
-app over loopback with the MCP SDK client; synthetic values only.
+app over loopback; synthetic values only. The MCP SDK session drives the handshake
+protocol, and the FastMCP client pinned to 2026-07-28 drives the sessionless one.
 """
 
 from __future__ import annotations
@@ -11,13 +12,14 @@ import asyncio
 import json
 import socket
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
+from fastmcp.client.transports import StreamableHttpTransport
 from mcp import ClientSession, types
 from mcp.client.sse import sse_client
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
 
 from mcp_hydrolix.attribution import render_admin_comment
 from mcp_hydrolix.middlewares.request_attribution import (
@@ -26,6 +28,7 @@ from mcp_hydrolix.middlewares.request_attribution import (
 )
 
 PREFIX = "User: probe version: 0 transport: test"
+SESSIONLESS = "2026-07-28"
 
 
 def _build(mode: str):
@@ -48,10 +51,10 @@ def _build(mode: str):
     server.add_middleware(RequestAttributionMiddleware())
     if mode == "sse":
         return server.http_app(path="/sse", transport="sse")
-    return server.http_app(path="/mcp", stateless_http=mode == "stateless")
+    return server.http_app(path="/mcp", stateless_http=mode in ("stateless", "sessionless"))
 
 
-@pytest.fixture(params=["stateless", "stateful", "sse"])
+@pytest.fixture(params=["stateless", "stateful", "sse", "sessionless"])
 async def url(request):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -64,25 +67,30 @@ async def url(request):
     task = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.02)
-    yield f"http://127.0.0.1:{port}{path}"
+    yield request.param, f"http://127.0.0.1:{port}{path}"
     server.should_exit = True
     await task
 
 
 async def _call(url, name, meta=None, headers=None, args=None):
-    client = sse_client if url.endswith("/sse") else streamablehttp_client
-    async with client(url, headers=headers, httpx_client_factory=_factory) as streams:
+    mode, address = url
+    if mode == "sessionless":
+        transport = StreamableHttpTransport(address, headers=headers)
+        async with Client(transport, mode=SESSIONLESS) as client:
+            result = await client.call_tool(name, args or {}, meta=meta)
+        return json.loads(result.content[0].text)
+    if mode == "sse":
+        connection = sse_client(address, headers=headers, httpx_client_factory=_factory)
+    else:
+        connection = streamable_http_client(address, http_client=_factory(headers=headers))
+    async with connection as streams:
         r, w = streams[:2]
         async with ClientSession(r, w) as session:
             await session.initialize()
             result = await session.send_request(
-                types.ClientRequest(
-                    types.CallToolRequest(
-                        method="tools/call",
-                        params=types.CallToolRequestParams(
-                            name=name, arguments=args or {}, _meta=meta
-                        ),
-                    )
+                types.CallToolRequest(
+                    method="tools/call",
+                    params=types.CallToolRequestParams(name=name, arguments=args or {}, _meta=meta),
                 ),
                 types.CallToolResult,
             )
@@ -90,7 +98,7 @@ async def _call(url, name, meta=None, headers=None, args=None):
 
 
 def _factory(headers=None, timeout=None, auth=None):
-    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, trust_env=False)
+    return httpx2.AsyncClient(headers=headers, timeout=timeout, auth=auth, trust_env=False)
 
 
 async def test_namespaced_meta_reaches_the_comment(url):
@@ -147,3 +155,12 @@ async def test_concurrent_clients_stay_isolated(url):
     )
     assert (a["agent"], a["model"]) == ("alpha/1", "m-a")
     assert (b["agent"], b["model"]) == ("beta/2", "m-b")
+
+
+async def test_client_info_is_the_last_resort(url):
+    """Stateless HTTP drops the handshake's client info; every other mode has it."""
+    got = await _call(url, "probe")
+    if url[0] == "stateless":
+        assert got["agent"] is None
+    else:
+        assert got["agent"].split("/")[0] in ("mcp", "fastmcp")

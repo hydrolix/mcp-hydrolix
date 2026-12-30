@@ -11,8 +11,8 @@ def _serialize(table: Table) -> dict:
     """Serialize a Table by running it through Pydantic's serializers.
 
     This tests our field_serializer/model_serializer logic directly.  FastMCP
-    reaches the same result via pydantic_core.to_jsonable_python (fastmcp/tools/
-    base.py::Tool.convert_result), which also invokes Pydantic's serializers.
+    reaches the same result by serializing to JSON with a Pydantic serializer and
+    parsing it back (fastmcp/tools/base.py::Tool.convert_result).
     If FastMCP ever stops using Pydantic for serialization this helper would need
     to be updated to reflect the new path.
     """

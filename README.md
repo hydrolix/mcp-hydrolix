@@ -153,6 +153,7 @@ Click the **Install in VS Code** badge at the top of this README for a one-click
   * Input: `max_cells` (integer, optional): Result cell budget (rows × columns); when the server sets a cap, a caller can only lower it.
   * Input: `purpose` (string, required): Why the query is being run; recorded with the query as `hdx_query_comment`.
   * A trailing `FORMAT` clause is removed; the server selects the wire format.
+  * NaN and infinity come back as `null`, because JSON cannot represent them. Use `isNaN` or `isInfinite` in the query to tell them from `NULL`.
 
 * `list_databases`
   * List all databases on your Hydrolix cluster.
@@ -180,6 +181,7 @@ Due to the wide variety in LLM architectures, not all models will proactively us
 When running with HTTP or SSE transport, a health check endpoint is available at `/health`. This endpoint:
 - Returns `200 OK` with the Hydrolix query-head's Clickhouse version if the server is healthy and can connect to Hydrolix
 - Returns `503 Service Unavailable` if the server cannot connect to the Hydrolix query-head
+- Returns `401 Unauthorized` if the request carries an invalid or expired token
 
 Example:
 ```bash
@@ -404,6 +406,8 @@ Note: The bind host and port settings are only used when transport is set to "ht
 #### Optional Variables
 
 See **[docs/CONFIG.md](docs/CONFIG.md)** for endpoint overrides, deprecated variable aliases, and the full set of optional tuning variables (timeouts, query SETTINGS overrides, result truncation, HTTP/SSE worker tuning, proxy, metrics, and escape hatches).
+
+See **[docs/OPERATIONS.md](docs/OPERATIONS.md)** for request logs, rejected tokens, cancelled calls and client connections.
 
 ## Maintainers
 

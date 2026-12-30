@@ -22,7 +22,7 @@ workflow.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Final
 
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
@@ -31,6 +31,14 @@ from mcp_hydrolix.mcp_env import get_config
 
 
 logger = logging.getLogger(__name__)
+
+# The client chooses the tool name, and its token is not proven genuine here.
+MAX_NAME_CHARS: Final[int] = 128
+
+
+def _tool_fields(context: MiddlewareContext) -> dict[str, Any]:
+    name = getattr(context.message, "name", None) if context.method == "tools/call" else None
+    return {"tool_name": str(name)[:MAX_NAME_CHARS]} if name is not None else {}
 
 
 class ServiceAccountAttributionMiddleware(Middleware):
@@ -64,14 +72,8 @@ class ServiceAccountAttributionMiddleware(Middleware):
         # unexpected logging-path failure can't turn into a request error.
         try:
             if isinstance(credential, ServiceAccountToken):
-                fields: dict[str, Any] = {
-                    "service_account_id": credential.service_account_id,
-                }
-                if context.method == "tools/call":
-                    tool_name = getattr(context.message, "name", None)
-                    if tool_name is not None:
-                        fields["tool_name"] = tool_name
-                logger.info("mcp_request", extra=fields)
+                fields = {"service_account_id": credential.service_account_id}
+                logger.info("mcp_request", extra=fields | _tool_fields(context))
         except Exception:
             logger.debug("SA attribution logging failed", exc_info=True)
 

@@ -1,5 +1,6 @@
 import ipaddress
 import logging
+import math
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Final, Iterable, List, Optional
@@ -9,6 +10,21 @@ import sqlglot.errors as sqlglot_errors
 import sqlglot.expressions as exp
 
 logger = logging.getLogger(__name__)
+
+
+def _null_nonfinite(v: Any) -> Any:
+    """Replace NaN and infinities with None, including inside arrays, tuples and maps.
+
+    JSON cannot represent them, and FastMCP rejects a whole tool result that
+    contains one. Other nested values are left for FastMCP to serialize.
+    """
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, (list, tuple)):
+        return [_null_nonfinite(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _null_nonfinite(x) for k, x in v.items()}
+    return v
 
 
 def coerce_cell(v: Any) -> Any:
@@ -28,7 +44,7 @@ def coerce_cell(v: Any) -> Any:
         return v.decode()
     if isinstance(v, Decimal):
         return str(v)
-    return v
+    return _null_nonfinite(v)
 
 
 def coerce_rows(rows: List[List[Any]]) -> List[List[Any]]:

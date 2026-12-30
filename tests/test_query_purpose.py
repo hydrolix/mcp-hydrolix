@@ -73,6 +73,6 @@ class TestPurposeRequired:
     async def test_tool_schema_requires_purpose(self):
         async with Client(mcp_server_module.mcp) as client:
             tools = await client.list_tools()
-        schema = next(t for t in tools if t.name == "run_select_query").inputSchema
+        schema = next(t for t in tools if t.name == "run_select_query").input_schema
         assert "purpose" in schema["required"]
         assert "max_cells" not in schema["required"]

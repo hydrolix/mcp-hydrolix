@@ -27,6 +27,9 @@ jobs:
       - name: Check server.json (version and schema)
         run: uv run --no-project --with 'jsonschema>=4,<5' python scripts/check_server_json.py
       - name: Run tests
+        env:
+          # Fail on the MCP SDK 1 field names that FastMCP 4 still maps for now.
+          FASTMCP_MCP_CAMELCASE_COMPAT: "false"
         run: |
           uv sync --frozen --no-editable --all-extras
           uv run pytest -m "not end_to_end"
