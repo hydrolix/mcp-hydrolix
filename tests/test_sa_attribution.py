@@ -113,10 +113,9 @@ class TestServiceAccountAttributionMiddleware:
 
     def test_client_chosen_names_are_cut_short(self, monkeypatch, caplog):
         from mcp_hydrolix import sa_attribution
-        from mcp_hydrolix.auth import UnusableTokenError
 
         def unusable():
-            raise UnusableTokenError("bad")
+            raise ValueError("bad")
 
         monkeypatch.setattr(sa_attribution, "get_config", _PassthroughConfig)
         mw = sa_attribution.ServiceAccountAttributionMiddleware()

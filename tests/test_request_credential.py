@@ -11,11 +11,7 @@ import jwt
 import pytest
 
 from mcp_hydrolix import auth
-from mcp_hydrolix.auth import (
-    HydrolixCredentialChain,
-    UnusableTokenError,
-    get_request_credential,
-)
+from mcp_hydrolix.auth import HydrolixCredentialChain, get_request_credential
 
 CLAIMS = {"sub": "synthetic", "iss": "test", "iat": 1, "exp": 9999999999}
 
@@ -52,5 +48,5 @@ async def test_valid_token_resolves(present):
 )
 async def test_unusable_token_raises_with_the_reason(present, token, message):
     await present(token)
-    with pytest.raises(UnusableTokenError, match=message):
+    with pytest.raises(ValueError, match=message):
         get_request_credential()

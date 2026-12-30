@@ -27,7 +27,7 @@ from typing import Any, Final
 
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
-from mcp_hydrolix.auth import ServiceAccountToken, UnusableTokenError, get_request_credential
+from mcp_hydrolix.auth import ServiceAccountToken, get_request_credential
 from mcp_hydrolix.mcp_env import get_config
 
 
@@ -60,20 +60,21 @@ class ServiceAccountAttributionMiddleware(Middleware):
     """
 
     async def on_request(self, context: MiddlewareContext, call_next) -> Any:
-        # Resolve the effective credential (per-request bearer first, env
-        # default fallback). ``creds_with`` raises ValueError when neither is
-        # available; in that case there's nothing to attribute, so skip
-        # logging entirely.
+        # Resolve the effective credential: per-request bearer first, env default
+        # as the fallback. The two steps fail for different reasons.
         try:
-            credential = get_config().creds_with(get_request_credential())
-        except UnusableTokenError as err:
+            request_credential = get_request_credential()
+        except ValueError as err:
             logger.warning(
                 "mcp_request_unusable_token",
                 extra={"mcp_method": str(context.method)[:MAX_NAME_CHARS], "reason": str(err)}
                 | _tool_fields(context),
             )
             return await call_next(context)
+        try:
+            credential = get_config().creds_with(request_credential)
         except ValueError:
+            # No credential is configured either, so there is nothing to attribute.
             return await call_next(context)
 
         # Best-effort logging. ``credential`` may be ``HydrolixCredential``
