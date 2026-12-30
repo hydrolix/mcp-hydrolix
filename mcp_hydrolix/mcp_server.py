@@ -281,6 +281,12 @@ def _parse_hydrolix_version(version_str: str) -> Optional[tuple[int, int]]:
         return None
 
 
+# Each probe holds a thread of the event loop's default pool until it returns, so an
+# endpoint that accepts the connection and never answers must not hold it for long.
+_VERSION_TIMEOUT: Final[urllib3.Timeout] = urllib3.Timeout(connect=5, read=5)
+_VERSION_RETRIES: Final[urllib3.Retry] = urllib3.Retry(connect=0, read=0)
+
+
 async def _check_parameterized_query_support() -> bool:
     """Return True if this Hydrolix instance supports parameterized queries (>= v5.12).
 
@@ -315,7 +321,12 @@ async def _check_parameterized_query_support() -> bool:
 
         try:
             response = await asyncio.to_thread(
-                client_shared_pool.request, "GET", url, headers=headers
+                client_shared_pool.request,
+                "GET",
+                url,
+                headers=headers,
+                timeout=_VERSION_TIMEOUT,
+                retries=_VERSION_RETRIES,
             )
         except Exception as e:
             logger.warning(

@@ -8,12 +8,14 @@ Hydrolix client needs, is small. These tests shrink it to make exhaustion immedi
 from __future__ import annotations
 
 import asyncio
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import clickhouse_connect.driver
 import pytest
+import urllib3
 
 from mcp_hydrolix import mcp_server
 
@@ -60,3 +62,20 @@ async def test_abandoned_queries_do_not_block_new_ones(monkeypatch, small_defaul
         assert result["rows"] == [[1]]
     finally:
         release.set()
+
+
+async def test_version_endpoint_that_never_answers_is_given_up_on(monkeypatch):
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        config = SimpleNamespace(
+            creds_with=mcp_server.HYDROLIX_CONFIG.creds_with,
+            version_api_secure=False,
+            version_api_host="127.0.0.1",
+            version_api_port=silent.getsockname()[1],
+        )
+        monkeypatch.setattr(mcp_server, "HYDROLIX_CONFIG", config)
+        monkeypatch.setattr(mcp_server, "_parameterized_queries_supported", None)
+        monkeypatch.setattr(mcp_server, "_VERSION_TIMEOUT", urllib3.Timeout(connect=1, read=0.2))
+        async with asyncio.timeout(5):
+            assert await mcp_server._check_parameterized_query_support() is False
