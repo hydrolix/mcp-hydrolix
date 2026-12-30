@@ -93,6 +93,7 @@ These map to per-query Hydrolix/ClickHouse settings sent with every query:
   * Note: this is unrelated to `HYDROLIX_QUERIES_POOL_SIZE`, which sizes the client-side query thread pool
 * `HYDROLIX_METRICS_ENABLED`: Enable Prometheus metrics
   * Default: `"false"`
+  * The `status` label on `mcp_hydrolix_tool_calls_total` and `mcp_hydrolix_queries_total` is `success`, `error` or `cancelled`. A call is `cancelled` when its request times out (`HYDROLIX_MCP_REQUEST_TIMEOUT`) or the client disconnects or cancels it, so an alert on failing calls should include it
 
 ### Query text handling
 
@@ -105,18 +106,28 @@ Every query the server runs carries attribution in two Hydrolix query settings; 
 * `hdx_query_admin_comment` is `User: <distribution> version: <version> transport: <transport>`, the prefix every Hydrolix connector writes, followed by optional colon-separated fields in this order: `sub: <subject> agent: <client>/<version> session: <id> trace: <traceparent> model: <model>`. Values use `[A-Za-z0-9._/@-]`, 64 characters each; empty fields are omitted; the string is capped at 512 bytes by dropping fields from the end (`model` first, the join keys last) and never the three leading fields.
   * `sub` is the subject of the credential that authenticated the query: the bearer token's `sub` claim (a service account id, or, behind a gateway that exchanges tokens per user, that user's id) or the basic-auth username. It is trustworthy by consequence, since the same credential authenticates the query and a forged value produces no log row. `hydro.logs.user` is the authoritative record when the query head fills it; `sub` is the same identity as this server saw it, and the key the gateway's audit log and the cluster's external identities join on.
   * `agent`, `model` and `trace` are attested by whoever set them, a gateway in front of the server or any client that can set headers; sanitization bounds them, nothing verifies them.
-  * `session` is the server's session id on `stdio` and `sse`, where one session spans the client connection and so groups one agent run; the server generates it, the client never sees it. It is absent on the stateless HTTP transport, where `trace` is the join key.
+  * `session` groups the queries of one agent run on `stdio`, where it is one id per server process, and on `sse`, where it is the id of the client's connection; the server generates it. It is absent on the stateless HTTP transport, where `trace` is the join key.
 * `hdx_query_comment`: the required `purpose` argument of `run_select_query`, collapsed to single spaces and capped at 256 characters; a blank purpose sends nothing.
 
 The agent fields are resolved once per MCP request, in precedence order: the request headers `X-Hdx-Agent` (`<client>/<version>`), `X-Hdx-Model` and `traceparent`; then the `io.hydrolix/agent` and `io.hydrolix/model` keys of the request's MCP `_meta` (bare `agent` and `model` are accepted as a fallback); then the client name and version the client reports to MCP. On the sessionless `2026-07-28` protocol the client can send these with every request, so they are available on every transport. On older protocol versions they come from the `initialize` handshake, which stdio and SSE keep and the stateless HTTP transport does not. They are observability, not authorization.
 
 ### MCP protocol versions
 
-The server speaks the sessionless `2026-07-28` MCP protocol and the older handshake-based versions at the same time. Each client negotiates the newest version both sides support, so no setting is needed and existing clients keep working. The `sse` transport only carries the handshake-based versions.
+The server speaks the sessionless `2026-07-28` MCP protocol and the older handshake-based versions at the same time. Each client negotiates the newest version both sides support, so no setting is needed and existing clients keep working. Clients that negotiate over the `sse` transport get a handshake-based version.
+
+An `sse` connection belongs to the token that opened it. A client that switches to a new token must reconnect; until it does, its requests are answered with 404 `Could not find session`.
+
+### Query results
+
+JSON has no way to write NaN or infinity, so `run_select_query` returns them as `null`, including inside arrays, tuples and maps. A client cannot tell them from SQL `NULL`; use `isNaN` or `isInfinite` in the query where the difference matters.
 
 ### Request logs
 
-Every MCP request made with a service account token writes one INFO `mcp_request` line carrying `service_account_id`, plus `tool_name` for tool calls. This covers every request the server receives, including `ping`, unknown methods and requests rejected as malformed. A `tools/call` that arrives without a tool name is logged without `tool_name` and is not counted in the tool metrics.
+Each MCP request that uses a service account token, from the request or from `HYDROLIX_TOKEN`, writes one INFO `mcp_request` line carrying `service_account_id`, plus `tool_name` for tool calls. That includes `ping`, `server/discover`, unknown methods and requests with invalid parameters. A `tools/call` with malformed parameters is logged without `tool_name` and is not counted in the tool metrics.
+
+A request whose token is expired, not valid yet or otherwise unusable writes one WARNING `mcp_request_unusable_token` line instead, carrying `reason` and `mcp_method`, plus `tool_name` for tool calls. The token itself is never logged. Such a client can still connect and list tools; the reason reaches it as the error of its first tool call.
+
+Notifications, and requests the transport rejects before MCP handling such as invalid JSON, write neither line.
 
 ### Tool policy
 
