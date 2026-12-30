@@ -2,6 +2,8 @@
 
 Endpoint overrides, deprecated aliases, and optional tuning variables for the Hydrolix connection. For required connection and authentication variables (`HYDROLIX_URL`, `HYDROLIX_TOKEN`, `HYDROLIX_USER`/`HYDROLIX_PASSWORD`) and per-request authentication with HTTP transport, see [Environment Variables](../README.md#environment-variables) in the main README.
 
+For logs, metrics and how clients connect, see [OPERATIONS.md](OPERATIONS.md).
+
 Set these variables in the MCP config block (see [Configuration Example (Claude Desktop)](../README.md#configuration-example-claude-desktop) in the main README), a `.env` file, or the environment directly.
 
 ## Endpoint overrides
@@ -93,7 +95,7 @@ These map to per-query Hydrolix/ClickHouse settings sent with every query:
   * Note: this is unrelated to `HYDROLIX_QUERIES_POOL_SIZE`, which sizes the client-side query thread pool
 * `HYDROLIX_METRICS_ENABLED`: Enable Prometheus metrics
   * Default: `"false"`
-  * The `status` label on `mcp_hydrolix_tool_calls_total` and `mcp_hydrolix_queries_total` is `success`, `error` or `cancelled`. A call is `cancelled` when its request times out (`HYDROLIX_MCP_REQUEST_TIMEOUT`), the client disconnects or, on `stdio` and `sse`, the client cancels it, so an alert on failing calls should include it. The server only stops waiting; the query may keep running on the cluster until `HYDROLIX_QUERY_TIMEOUT_SECS`
+  * Calls are counted as `success`, `error` or `cancelled`; see [Cancelled calls](OPERATIONS.md#cancelled-calls)
 
 ### Query text handling
 
@@ -110,24 +112,6 @@ Every query the server runs carries attribution in two Hydrolix query settings; 
 * `hdx_query_comment`: the required `purpose` argument of `run_select_query`, collapsed to single spaces and capped at 256 characters; a blank purpose sends nothing.
 
 The agent fields are resolved once per MCP request, in precedence order: the request headers `X-Hdx-Agent` (`<client>/<version>`), `X-Hdx-Model` and `traceparent`; then the `io.hydrolix/agent` and `io.hydrolix/model` keys of the request's MCP `_meta` (bare `agent` and `model` are accepted as a fallback); then the client name and version the client reports to MCP. On the sessionless `2026-07-28` protocol the client can send these with every request, so they are available on every transport. On older protocol versions they come from the `initialize` handshake, which stdio and SSE keep and the stateless HTTP transport does not. They are observability, not authorization.
-
-### MCP protocol versions
-
-The server speaks the sessionless `2026-07-28` MCP protocol and the older handshake-based versions at the same time. Each client negotiates the newest version both sides support, so no setting is needed and existing clients keep working. Clients that negotiate over the `sse` transport get a handshake-based version. The server does not offer `subscriptions/listen`, because its tools never change while it runs.
-
-An `sse` connection belongs to the token that opened it. A client that switches to a new token must reconnect; until it does, its requests are answered with 404 `Could not find session`.
-
-### Query results
-
-JSON has no way to write NaN or infinity, so `run_select_query` returns them as `null`, including inside arrays, tuples and maps. A client cannot tell them from SQL `NULL`; use `isNaN` or `isInfinite` in the query where the difference matters.
-
-### Request logs
-
-Each MCP request that uses a service account token, from the request or from `HYDROLIX_TOKEN`, writes one INFO `mcp_request` line carrying `service_account_id`, plus `tool_name` for tool calls. That includes `ping`, `server/discover`, unknown methods and requests with invalid parameters. A `tools/call` with malformed parameters is logged without `tool_name` and is not counted in the tool metrics.
-
-A request that sends an expired, malformed or incomplete token, or one issued in the future, is answered with HTTP 401 and writes one WARNING `mcp_request_unusable_token` line instead, carrying the `reason`. The token itself is never logged. This is an early check: the server cannot verify a token's signature, so the cluster still decides whether it is genuine. `HYDROLIX_TOKEN` is checked only at startup.
-
-Notifications, and requests the transport rejects before MCP handling such as invalid JSON, write neither line. Tool names are cut to 128 characters.
 
 ### Tool policy
 
